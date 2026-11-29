@@ -1,29 +1,41 @@
-// docs/.vitepress/config.ts
 import { defineConfig } from 'vitepress'
-import baseConfig from '@frontfactory/vitepress-theme/config'
+import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  extends: baseConfig,
   title: 'Maera',
-  description: 'Declarative IoT Dashboard Framework',
-  vite: {
-    css: { postcss: {} }
-  },
+  description: 'Declarative framework for building dashboard',
+  srcExclude: ['design.md'],
+
   themeConfig: {
+    search: {
+      provider: 'local',
+    },
+
     nav: [
       { text: 'Home', link: '/' },
-      { text: 'Syntax Reference', link: '/syntax' }
+      { text: 'Getting Started', link: '/syntax' },
     ],
-    sidebar: [
-      {
-        text: 'Dokumentasi',
-        items: [
-          { text: 'Syntax Reference', link: '/syntax' }
-        ]
-      }
-    ],
+
+    sidebar: {
+      '/syntax': [
+        {
+          text: 'Reference',
+          items: [
+            { text: 'Syntax Reference', link: '/syntax' },
+          ],
+        },
+      ],
+    },
+
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/peymodengoprek/maera' }
-    ]
-  }
+      { icon: 'github', link: 'https://github.com/peymodengoprek/maera' },
+    ],
+  },
+
+  vite: {
+    plugins: [tailwindcss()],
+    css: {
+      postcss: {},
+    },
+  },
 })

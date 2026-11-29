@@ -1,0 +1,168 @@
+/* =====================================================
+   Inter & Geist Mono via Google Fonts — must be first
+   ===================================================== */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
+
+@import "tailwindcss";
+
+/* Sync Tailwind dark: class with VitePress dark mode toggle */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* =====================================================
+   Design tokens — Cursor theme (design.md)
+   ===================================================== */
+:root {
+  --m-primary:    #ffffff;
+  --m-secondary:  #8c8c8c;
+  --m-tertiary:   #ffffff;
+  --m-neutral:    #000000;
+  --m-surface:    #111111;
+  --m-on-primary: #000000;
+
+  --m-radius-sm: 4px;
+  --m-radius-md: 8px;
+  --m-radius-lg: 12px;
+
+  --m-sp-sm: 8px;
+  --m-sp-md: 16px;
+  --m-sp-lg: 32px;
+
+  /* Typography */
+  --m-font-sans: 'Inter', system-ui, sans-serif;
+  --m-font-mono: 'Geist Mono', 'Fira Code', monospace;
+}
+
+/* =====================================================
+   VitePress navbar — match homepage background (dark)
+   ===================================================== */
+
+/* Dark mode: navbar blends into true-black hero bg */
+.dark {
+  --vp-c-bg:           #000000;
+  --vp-c-bg-alt:       #111111;
+  --vp-c-bg-soft:      #111111;
+  --vp-nav-bg-color:   #000000;
+  --vp-c-divider:      #222222;
+  --vp-c-divider-light: rgba(255,255,255,0.06);
+}
+
+/* Light mode: navbar blends into white hero bg */
+html:not(.dark) {
+  --vp-c-bg:           #ffffff;
+  --vp-c-bg-alt:       #f5f5f5;
+  --vp-c-bg-soft:      #f5f5f5;
+  --vp-nav-bg-color:   #ffffff;
+  --vp-c-divider:      #e0e0e0;
+  --vp-c-divider-light: rgba(0,0,0,0.06);
+}
+
+/* Make the VitePress nav bar fully transparent border on homepage */
+.VPNav {
+  border-bottom: 1px solid var(--vp-c-divider-light) !important;
+  background-color: var(--vp-nav-bg-color) !important;
+}
+
+/* =====================================================
+   Animated glow — explicit @keyframes (Tailwind-safe)
+   ===================================================== */
+
+/* Pulsing denyut glow di belakang kartu code editor */
+@keyframes maera-glow-pulse {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(1) translate(0, 0);
+  }
+  33% {
+    opacity: 0.80;
+    transform: scale(1.08) translate(-6px, 4px);
+  }
+  66% {
+    opacity: 0.65;
+    transform: scale(1.04) translate(6px, -4px);
+  }
+}
+
+@keyframes maera-glow-spin {
+  0%   { transform: rotate(0deg) scale(1); }
+  50%  { transform: rotate(180deg) scale(1.1); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+/* Container isolat pembungkus glow + kartu */
+.hero-code-wrap {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+/* Layer glow — absolute, z-0, di belakang kartu */
+.hero-glow-layer {
+  position: absolute;
+  inset: -16px;
+  z-index: 0;
+  border-radius: 20px;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* Blob indigo/cyan/emerald sesuai SaaS glow */
+.hero-glow-layer::before,
+.hero-glow-layer::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(40px);
+  pointer-events: none;
+}
+
+/* Blob 1 — indigo/violet */
+.hero-glow-layer::before {
+  width: 320px;
+  height: 220px;
+  top: -10%;
+  left: 5%;
+  background: radial-gradient(ellipse, rgba(99,102,241,0.65) 0%, rgba(139,92,246,0.4) 50%, transparent 75%);
+  animation: maera-glow-pulse 5s ease-in-out infinite;
+}
+
+/* Blob 2 — cyan/emerald */
+.hero-glow-layer::after {
+  width: 260px;
+  height: 200px;
+  bottom: -10%;
+  right: 5%;
+  background: radial-gradient(ellipse, rgba(6,182,212,0.55) 0%, rgba(16,185,129,0.35) 50%, transparent 75%);
+  animation: maera-glow-pulse 7s ease-in-out infinite reverse;
+}
+
+/* =====================================================
+   VitePress override — keep default Markdown styles intact
+   ===================================================== */
+
+/* Tailwind preflight can fight with VitePress .vp-doc
+   We reset only what we touch via Tailwind utilities;
+   .vp-doc prose is left untouched.                      */
+
+/* Prevent preflight from resetting heading margins inside .vp-doc */
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.vp-doc h4,
+.vp-doc h5,
+.vp-doc h6 {
+  all: revert;
+}
+
+.vp-doc p,
+.vp-doc ul,
+.vp-doc ol,
+.vp-doc li,
+.vp-doc table,
+.vp-doc blockquote,
+.vp-doc pre,
+.vp-doc code {
+  all: revert;
+}

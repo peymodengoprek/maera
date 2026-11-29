@@ -1,4 +1,10 @@
-// docs/.vitepress/theme/index.ts
-import Theme from '@frontfactory/vitepress-theme'
+import DefaultTheme from 'vitepress/theme'
+import './custom.css'
+import HomePage from './HomePage.vue'
 
-export default Theme
+export default {
+  ...DefaultTheme,
+  enhanceApp({ app }) {
+    app.component('HomePage', HomePage)
+  },
+}
