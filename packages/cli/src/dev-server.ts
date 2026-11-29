@@ -172,8 +172,11 @@ function initializeApp() {
     diagnosticsView.update(payload);
   }
 
-  if (!document.getElementById("__MAERA_DATA__")) return;
   const dataScript = document.getElementById("__MAERA_DATA__");
+  if (!dataScript) {
+    try { createRouter(rootEl); } catch (e) { console.error(e); }
+    return;
+  }
   let ast = null;
   if (dataScript && dataScript.textContent) {
     try { ast = JSON.parse(dataScript.textContent.trim()); } catch (e) { console.error(e); }
@@ -228,31 +231,28 @@ window.addEventListener("maera:diagnostics", (event) => {
     fs.writeFileSync(path.join(srcDir, 'maera.js'), bundleCode);
 
     const scan = scanPages(root);
-    let overallHasError = false;
-    const allDiagnostics: Array<{ severity: string; code: string; message: string; location?: string; path?: string }> = [];
+    const { compile } = await loadCore();
+    const allDiagnostics: Array<Record<string, unknown>> = [];
 
-    if (typeof outsideWarnings !== 'undefined') {
-      for (const w of outsideWarnings) {
-        allDiagnostics.push({
-          severity: w.severity,
-          code: w.code,
-          message: w.message,
-          location: '',
-          path: '',
-        });
-      }
+    for (const w of outsideWarnings) {
+      allDiagnostics.push({
+        severity: w.severity,
+        code: w.code,
+        message: w.message,
+        location: '',
+        path: '',
+      });
     }
 
+    const compiledPages: Array<{ pageItem: (typeof scan.maera)[number]; result: ReturnType<typeof compile> }> = [];
     for (const pageItem of scan.maera) {
       const source = fs.readFileSync(pageItem.absPath, 'utf8');
-      const { compile } = await loadCore();
       const result = compile(source);
-      const outPath = path.join(genRoot, pageItem.outRel);
-      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      compiledPages.push({ pageItem, result });
       if (!result.ok) {
-        overallHasError = true;
         for (const e of result.errors) {
           allDiagnostics.push({
+            ...e,
             severity: e.severity ?? 'error',
             code: e.code ?? 'UNKNOWN',
             message: e.message ?? 'Unknown error',
@@ -260,21 +260,90 @@ window.addEventListener("maera:diagnostics", (event) => {
             path: e.path ?? pageItem.relPath,
           });
         }
+      } else {
+        for (const d of result.diagnostics) {
+          allDiagnostics.push({
+            ...d,
+            severity: d.severity,
+            code: d.code,
+            message: d.message,
+            location: d.line != null ? `baris ${d.line}` : d.path ?? undefined,
+            path: d.path,
+          });
+        }
+      }
+    }
+
+    for (const p of scan.html) {
+      const content = fs.readFileSync(p.absPath, 'utf8');
+      const lines = content.split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        if (/https?:\/\//i.test(line)) {
+          allDiagnostics.push({
+            severity: 'warning',
+            code: 'CDN_EXTERNAL_DEPENDENCY',
+            message: 'Dependensi CDN eksternal (https://) terdeteksi.',
+            location: `baris ${i + 1}`,
+            path: `pages/${p.relPath}`,
+          });
+        }
+      }
+    }
+
+    const sseClientSnippet = `<script>(function(){try{var es=new EventSource('/__maera_events');es.onmessage=function(){location.reload();};es.onerror=function(){};}catch(e){}})();</script>`;
+
+    for (const { pageItem, result } of compiledPages) {
+      const outPath = path.join(genRoot, pageItem.outRel);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      const depth = pageItem.depth;
+      if (!result.ok) {
+        const pageErrors = result.errors.map((e) => ({
+          ...e,
+          severity: e.severity ?? 'error',
+          code: e.code ?? 'UNKNOWN',
+          message: e.message ?? 'Unknown error',
+          location: e.line != null ? `baris ${e.line}` : undefined,
+          path: e.path ?? pageItem.relPath,
+        }));
+        const diagnostics = [...allDiagnostics.filter((d) => d.severity !== 'error'), ...pageErrors];
+        const diagPayload = {
+          summary: {
+            errors: pageErrors.length,
+            warnings: diagnostics.filter((d) => d.severity === 'warning').length,
+            infos: diagnostics.filter((d) => d.severity === 'info').length,
+          },
+          diagnostics,
+        };
         const errText = result.errors.map((e) => `baris ${e.line ?? '?'} [${e.code}] ${e.message}`).join('\n');
-        const html = `<!doctype html><html><head><meta charset="utf-8"><title>Error</title></head><body><div id="maera-root"><pre style="color:#b00020;white-space:pre-wrap">${escapeHtml(errText)}</pre></div><script src="${assetPath(pageItem.depth, 'maera.js')}" defer></script></body></html>`;
+        const html = `<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Error - Maera</title>
+<link rel="stylesheet" href="${assetPath(depth, 'maera.css')}">
+</head>
+<body>
+<div id="maera-root"><pre style="color:#b00020;white-space:pre-wrap;padding:16px">${escapeHtml(errText)}</pre></div>
+<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script>
+<script src="${assetPath(depth, 'maera.js')}" defer></script>
+${sseClientSnippet}
+</body>
+</html>`;
         fs.writeFileSync(outPath, html);
         continue;
       }
-      const depth = pageItem.depth;
-      for (const d of result.diagnostics) {
-        allDiagnostics.push({
-          severity: d.severity,
-          code: d.code,
-          message: d.message,
-          location: d.line != null ? `baris ${d.line}` : d.path ?? undefined,
-          path: d.path,
-        });
-      }
+
+      const diagnostics = allDiagnostics.filter((d) => d.severity !== 'error');
+      const diagPayload = {
+        summary: {
+          errors: 0,
+          warnings: diagnostics.filter((d) => d.severity === 'warning').length,
+          infos: diagnostics.filter((d) => d.severity === 'info').length,
+        },
+        diagnostics,
+      };
       const html = `<!doctype html>
 <html lang="id">
 <head>
@@ -286,55 +355,32 @@ window.addEventListener("maera:diagnostics", (event) => {
 <body>
 <div id="maera-root"></div>
 <script id="__MAERA_DATA__" type="application/json">${JSON.stringify(result.ast)}</script>
+<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script>
 <script src="${assetPath(depth, 'maera.js')}" defer></script>
-<script>
-window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify({ summary: { errors: overallHasError ? allDiagnostics.length : 0, warnings: allDiagnostics.filter((d: { severity: string }) => d.severity === 'warning' || d.severity === 'info').length, infos: allDiagnostics.filter((d: { severity: string }) => d.severity === 'info').length }, diagnostics: allDiagnostics })};
-window.dispatchEvent(new CustomEvent("maera:diagnostics", { detail: window.__MAERA_DIAGNOSTICS__ }));
-</script>
-<script>
-(function(){try{var es=new EventSource('/__maera_events');es.onmessage=function(event){const data=event.data||{};switch((event.event||'').toLowerCase()){case'init':const initPayload=JSON.parse(data.payload||'{}');if(initPayload.type==='update'){const view=document.querySelector('[maera-diagnostics]');if(view){view.__sdkUpdate__(initPayload.payload)}};break;case'update':const updPayload=JSON.parse(data.payload||'{}');if(updPayload.type==='diagnostics'){window.dispatchEvent(new CustomEvent("maera:diagnostics",{detail:updPayload.payload}))}else{if(updPayload.url&&location.pathname!==updPayload.url){location.reload()}};break;case'reload':location.reload();break;case'warning':window.dispatchEvent(new CustomEvent("maera:warning",{detail:JSON.parse(data.payload||'{}')}))};}catch(e){}};es.onopen=function(){es.send(JSON.stringify({type:'init'}))});es.onerror=function(){es.close();}};})();
-</script>
+${sseClientSnippet}
 </body>
-</html>
-`;
+</html>`;
       fs.writeFileSync(outPath, html);
-    }
-
-    const cdnWarnings: Array<{ severity: string; code: string; message: string; location?: string; path?: string }> = [];
-    for (const p of scan.html) {
-      const content = fs.readFileSync(p.absPath, 'utf8');
-      const lines = content.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]!;
-        if (/https?:\/\//i.test(line)) {
-          cdnWarnings.push({
-            severity: 'warning',
-            code: 'CDN_EXTERNAL_DEPENDENCY',
-            message: 'Dependensi CDN eksternal (https://) terdeteksi.',
-            location: String(i + 1),
-            path: p.relPath,
-          });
-        }
-      }
-    }
-    for (const w of cdnWarnings) {
-      allDiagnostics.push({
-        severity: w.severity,
-        code: w.code,
-        message: w.message,
-        location: w.location != null ? `baris ${w.location}` : undefined,
-        path: w.path ? `pages/${w.path}` : undefined,
-      });
     }
 
     for (const p of scan.html) {
       const outPath = path.join(genRoot, p.outRel);
       fs.mkdirSync(path.dirname(outPath), { recursive: true });
       let htmlContent = fs.readFileSync(p.absPath, 'utf8');
+      const diagnostics = allDiagnostics.filter((d) => d.severity !== 'error');
+      const diagPayload = {
+        summary: {
+          errors: 0,
+          warnings: diagnostics.filter((d) => d.severity === 'warning').length,
+          infos: diagnostics.filter((d) => d.severity === 'info').length,
+        },
+        diagnostics,
+      };
+      const devInject = `<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script><script src="${assetPath(p.depth, 'maera.js')}" defer></script>${sseClientSnippet}`;
       if (/<\/body>/i.test(htmlContent)) {
-        htmlContent = htmlContent.replace(/<\/body>/i, `<script>(function(){try{var es=new EventSource('/__maera_reload');es.onmessage=function(){location.reload();};}catch(e){}})();</script></body>`);
+        htmlContent = htmlContent.replace(/<\/body>/i, `${devInject}</body>`);
       } else {
-        htmlContent += `<script>(function(){try{var es=new EventSource('/__maera_reload');es.onmessage=function(){location.reload();}catch(e){}})();</script>`;
+        htmlContent += devInject;
       }
       fs.writeFileSync(outPath, htmlContent);
     }
@@ -355,20 +401,21 @@ window.dispatchEvent(new CustomEvent("maera:diagnostics", { detail: window.__MAE
     const next = takeSnapshot(root);
     if (next !== snapshot) {
       snapshot = next;
-      void generate().catch((e) => console.error(e));
-      const events: Array<{ type: string; payload: unknown }> = [];
-      const outside = findMaeraOutsidePages(root);
-      if (outside.length > 0) {
-        events.push({ type: 'outside', payload: outside });
-      }
-      events.push({ type: 'update', payload: takeSnapshot(root) });
-      for (const res of sseClients) {
-        try {
-          res.write(`data: ${JSON.stringify(events)}\n\n`);
-        } catch {
-          /* ignore */
+      void generate().then(() => {
+        const events: Array<{ type: string; payload: unknown }> = [];
+        const outside = findMaeraOutsidePages(root);
+        if (outside.length > 0) {
+          events.push({ type: 'outside', payload: outside });
         }
-      }
+        events.push({ type: 'update', payload: next });
+        for (const res of sseClients) {
+          try {
+            res.write(`data: ${JSON.stringify(events)}\n\n`);
+          } catch {
+            /* ignore */
+          }
+        }
+      }).catch((e) => console.error(e));
     }
   }, 100);
 
@@ -405,7 +452,7 @@ window.dispatchEvent(new CustomEvent("maera:diagnostics", { detail: window.__MAE
       const ext = path.extname(filePath).toLowerCase();
       const mime = mimeFor(ext);
       const data = fs.readFileSync(filePath);
-      res.writeHead(200, { 'Content-Type': mime });
+      res.writeHead(200, { 'Content-Type': mime, 'Cache-Control': 'no-store' });
       res.end(data);
       return;
     }
