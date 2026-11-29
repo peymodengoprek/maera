@@ -1,6 +1,6 @@
 {
   "name": "@maera-js/cli",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "CLI maera: dev server, builder HTML mandiri, dan generator JSON Schema untuk *.maera.",
   "license": "MIT",
   "type": "module",
