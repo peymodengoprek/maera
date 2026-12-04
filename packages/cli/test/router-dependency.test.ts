@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -36,7 +37,7 @@ test("@maera-js/* setiap paket mengexport ./package.json", () => {
     const resolved = require.resolve(path.join(pkgName, "package.json"));
     const pkgExports = require(resolved).exports;
     assert.ok(
-      "/package.json" in pkgExports,
+      "./package.json" in pkgExports,
       `${pkgName} harus mengandung eksport "./package.json"`
     );
   }
@@ -53,8 +54,9 @@ test("simulasi proyek eksternal build sukses dengan @maera-js/* dari node_module
     assert.ok(fs.existsSync(jsPath), "file maera.js harus terbentuk");
 
     const content = fs.readFileSync(jsPath, "utf8");
-    assert.match(content, /import.*from "@maera-js\/ui"/);
-    assert.match(content, /import.*from "@maera-js\/router"/);
+    assert.match(content, /maera-root/);
+    assert.match(content, /__MAERA_DATA__/);
+    assert.match(content, /createRouter/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

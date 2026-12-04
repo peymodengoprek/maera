@@ -56,16 +56,30 @@ async function waitFor(predicate: () => boolean, timeoutMs = 20000): Promise<voi
   throw new Error("Waktu tunggu habis.");
 }
 
-function stopProcess(child: ChildProcess): void {
-  if (!child.pid) return;
+async function stopProcess(child: ChildProcess): Promise<void> {
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+    setTimeout(resolve, 2000).unref();
+  });
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    const res = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    if (res.status !== 0) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* ignore */
+      }
+    }
   } else {
     child.kill("SIGKILL");
   }
+  await closed;
 }
 
-test("GET /app.js returns valid JS bundle from maera dev server", async () => {
+test("GET /app.js returns valid JS bundle from maera dev server", { timeout: 30000 }, async () => {
   const dir = tempDir();
   try {
     fs.writeFileSync(path.join(dir, "index.maera"), validWidget);
@@ -102,10 +116,9 @@ test("GET /app.js returns valid JS bundle from maera dev server", async () => {
       assert.ok(code.length > 0, "Response should not be empty");
       assert.match(code, /"version":\s*1/, "Should contain version");
     } finally {
-      stopProcess(child);
-      fs.rmSync(dir, { recursive: true, force: true });
+      await stopProcess(child);
     }
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

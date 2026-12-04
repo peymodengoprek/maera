@@ -46,13 +46,27 @@ async function waitFor(predicate: () => boolean, timeoutMs = 20000): Promise<voi
   throw new Error("Waktu tunggu habis.");
 }
 
-function stopProcess(child: ChildProcess): void {
-  if (!child.pid) return;
+async function stopProcess(child: ChildProcess): Promise<void> {
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+    setTimeout(resolve, 2000).unref();
+  });
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    const res = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    if (res.status !== 0) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* ignore */
+      }
+    }
   } else {
     child.kill("SIGKILL");
   }
+  await closed;
 }
 
 test("maera init creates pages/index.maera", () => {
@@ -236,7 +250,7 @@ test("inspectHtmlContent: LOCAL_ASSET_REFERENCE with query, CDN_EXTERNAL_DEPENDE
   assert.equal(importIssues[0]?.line, 11);
 });
 
-test("runDevPages lifecycle: root, nested route, SSE /__maera_events, nested 404 fallback, clean shutdown", async () => {
+test("runDevPages lifecycle: root, nested route, SSE /__maera_events, nested 404 fallback, clean shutdown", { timeout: 30000 }, async () => {
   const dir = tempDir();
   const port = await freePort();
   runCli(["init"], dir);
@@ -299,8 +313,25 @@ test("runDevPages lifecycle: root, nested route, SSE /__maera_events, nested 404
     const chunk = new TextDecoder().decode(value);
     assert.match(chunk, /retry:\s*500/);
     controller.abort();
+
+    // Regresi keamanan: path traversal, null-byte, malformed percent-encoding
+    const traversalRes = await fetch(`http://127.0.0.1:${port}/%2e%2e%2fpackage.json`);
+    assert.equal(traversalRes.status, 403);
+
+    const backslashTraversalRes = await fetch(`http://127.0.0.1:${port}/..%5cpackage.json`);
+    assert.equal(backslashTraversalRes.status, 403);
+
+    const nullByteRes = await fetch(`http://127.0.0.1:${port}/index%00.html`);
+    assert.equal(nullByteRes.status, 400);
+
+    const badEncodingRes = await fetch(`http://127.0.0.1:${port}/%ZZ`);
+    assert.equal(badEncodingRes.status, 400);
+
+    // Server tetap hidup setelah request malformed
+    const afterBadRes = await fetch(`http://127.0.0.1:${port}/`);
+    assert.equal(afterBadRes.status, 200);
   } finally {
-    stopProcess(child);
-    fs.rmSync(dir, { recursive: true, force: true });
+    await stopProcess(child);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });

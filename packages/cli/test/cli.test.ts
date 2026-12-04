@@ -72,13 +72,27 @@ async function waitFor(predicate: () => boolean, timeoutMs = 20000): Promise<voi
   throw new Error("Waktu tunggu habis.");
 }
 
-function stopProcess(child: ChildProcess): void {
-  if (!child.pid) return;
+async function stopProcess(child: ChildProcess): Promise<void> {
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const closed = new Promise<void>((resolve) => {
+    child.once("close", () => resolve());
+    setTimeout(resolve, 2000).unref();
+  });
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    const res = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    if (res.status !== 0) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* ignore */
+      }
+    }
   } else {
     child.kill("SIGKILL");
   }
+  await closed;
 }
 
 test("maera build mencetak code frame dan membatalkan build saat ada error", () => {
@@ -170,7 +184,7 @@ test("diagnosticsPlugin menyediakan payload terstruktur untuk dev server", async
   }
 });
 
-test("maera dev mengirim payload diagnostik ke app.js", async () => {
+test("maera dev mengirim payload diagnostik ke app.js", { timeout: 30000 }, async () => {
   const dir = tempDir();
   const port = await freePort();
   fs.writeFileSync(path.join(dir, "index.maera"), invalidWidget);
@@ -210,7 +224,31 @@ test("maera dev mengirim payload diagnostik ke app.js", async () => {
     assert.match(code, /maera-diagnostics-overlay/);
     assert.match(code, /createDiagnosticsView/);
   } finally {
-    stopProcess(child);
-    fs.rmSync(dir, { recursive: true, force: true });
+    await stopProcess(child);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+});
+
+test("safeJsonForHtml dan escapeHtml mencegah script breakout </script>", async () => {
+  const { escapeHtml, renderPageHtml, safeJsonForHtml } = await import("../src/bundler.js");
+
+  const payload = {
+    app: { title: "</script><script>alert(1)</script>" },
+    text: "line\u2028break\u2029",
+  };
+  const json = safeJsonForHtml(payload);
+  assert.equal(json.includes("</script>"), false);
+  assert.match(json, /\\u003c\/script\\u003e/);
+  assert.match(json, /\\u2028/);
+  assert.match(json, /\\u2029/);
+
+  const html = renderPageHtml({
+    title: "Test 'quote' </title><script>",
+    cssPath: "./src/maera.css",
+    jsPath: "./src/maera.js",
+    ast: payload,
+  });
+  assert.match(html, /&#39;quote&#39;/);
+  assert.equal(html.includes("<script>alert(1)</script>"), false);
+  assert.equal(escapeHtml("a'b<c>d\"e&f"), "a&#39;b&lt;c&gt;d&quot;e&amp;f");
 });

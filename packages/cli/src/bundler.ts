@@ -37,7 +37,20 @@ export function aliasOptions(): Record<string, string> | undefined {
 }
 
 export function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function safeJsonForHtml(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export function baseOptionsLike(file: string, contents: string): esbuild.BuildOptions {
@@ -108,7 +121,7 @@ export function renderPageHtml(opts: PageHtmlOptions): string {
   const bodyInner = opts.bodyHtml ?? '';
   const dataTag =
     opts.ast !== undefined
-      ? `\n<script id="__MAERA_DATA__" type="application/json">${JSON.stringify(opts.ast)}</script>`
+      ? `\n<script id="__MAERA_DATA__" type="application/json">${safeJsonForHtml(opts.ast)}</script>`
       : '';
   const extra = opts.extraBody ? `\n${opts.extraBody}` : '';
   return `<!doctype html>

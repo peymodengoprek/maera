@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { aliasOptions, baseOptionsLike, cliDir, escapeHtml, loadUiCss, page, renderPageHtml } from './bundler.js';
+import { aliasOptions, baseOptionsLike, cliDir, escapeHtml, loadUiCss, page, renderPageHtml, safeJsonForHtml } from './bundler.js';
 import { diagnosticsPlugin, failSafePages, inspectHtmlContent, loadCore } from './diagnostics.js';
 import { assetPath, findMaeraOutsidePages, getPagesDir, scanPages } from './router.js';
 
@@ -80,9 +80,14 @@ export async function runDevSingle(file: string): Promise<void> {
   console.log(`maera dev: ${path.relative(process.cwd(), file) || file}`);
   console.log(`Dashboard aktif di http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
 
-  process.on('SIGINT', () => {
-    void ctx.dispose().then(() => process.exit(0));
-  });
+  const shutdown = () => {
+    void ctx.dispose().finally(() => {
+      cleanup();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 
   await new Promise(() => {});
 }
@@ -142,6 +147,8 @@ export async function runDevPages(root: string): Promise<void> {
   failSafePages(root);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maera-dev-'));
+  const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true });
+  process.on('exit', cleanup);
   const genRoot = path.join(tmp, 'public');
   fs.mkdirSync(genRoot, { recursive: true });
 
@@ -305,7 +312,7 @@ window.addEventListener("maera:diagnostics", (event) => {
           cssPath: assetPath(depth, 'maera.css'),
           jsPath: assetPath(depth, 'maera.js'),
           bodyHtml: `<pre style="color:#b00020;white-space:pre-wrap;padding:16px">${escapeHtml(errText)}</pre>`,
-          extraBody: `<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script>${sseClientSnippet}`,
+          extraBody: `<script>window.__MAERA_DIAGNOSTICS__ = ${safeJsonForHtml(diagPayload)};</script>${sseClientSnippet}`,
         });
         fs.writeFileSync(outPath, html);
         continue;
@@ -343,9 +350,9 @@ window.addEventListener("maera:diagnostics", (event) => {
         },
         diagnostics,
       };
-      const devInject = `<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script><script src="${assetPath(p.depth, 'maera.js')}" defer></script>${sseClientSnippet}`;
+      const devInject = `<script>window.__MAERA_DIAGNOSTICS__ = ${safeJsonForHtml(diagPayload)};</script><script src="${assetPath(p.depth, 'maera.js')}" defer></script>${sseClientSnippet}`;
       if (/<\/body>/i.test(htmlContent)) {
-        htmlContent = htmlContent.replace(/<\/body>/i, `${devInject}</body>`);
+        htmlContent = htmlContent.replace(/<\/body>/i, (match) => `${devInject}${match}`);
       } else {
         htmlContent += devInject;
       }
@@ -407,8 +414,24 @@ window.addEventListener("maera:diagnostics", (event) => {
     }
   }, 100);
 
+  const resolvedGenRoot = path.resolve(genRoot);
+
   const server = http.createServer((req, res) => {
-    const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
+    let urlPath: string;
+    try {
+      urlPath = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('400 Bad Request');
+      return;
+    }
+
+    if (urlPath.includes('\0')) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('400 Bad Request');
+      return;
+    }
+
     if (urlPath === '/__maera_events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       res.write('retry: 500\n\n');
@@ -417,10 +440,17 @@ window.addEventListener("maera:diagnostics", (event) => {
       return;
     }
 
-    let rel = urlPath.replace(/^\/+/, '');
+    const normalized = urlPath.replace(/\\/g, '/');
+    let rel = normalized.replace(/^\/+/, '');
     if (rel === '') rel = 'index.html';
-    let filePath = path.join(genRoot, rel);
+    const resolved = path.resolve(resolvedGenRoot, rel);
+    if (resolved !== resolvedGenRoot && !resolved.startsWith(resolvedGenRoot + path.sep)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('403 Forbidden');
+      return;
+    }
 
+    let filePath = resolved;
     if (!fs.existsSync(filePath) && !path.extname(rel)) {
       const candidate = filePath + '.html';
       if (fs.existsSync(candidate)) filePath = candidate;
@@ -429,7 +459,11 @@ window.addEventListener("maera:diagnostics", (event) => {
       filePath = path.join(filePath, 'index.html');
     }
 
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    if (
+      filePath.startsWith(resolvedGenRoot + path.sep) &&
+      fs.existsSync(filePath) &&
+      fs.statSync(filePath).isFile()
+    ) {
       const ext = path.extname(filePath).toLowerCase();
       const mime = mimeFor(ext);
       const data = fs.readFileSync(filePath);
@@ -438,7 +472,7 @@ window.addEventListener("maera:diagnostics", (event) => {
       return;
     }
 
-    const notFoundPath = path.join(genRoot, '404.html');
+    const notFoundPath = path.join(resolvedGenRoot, '404.html');
     if (fs.existsSync(notFoundPath)) {
       const data = fs.readFileSync(notFoundPath);
       res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -451,12 +485,16 @@ window.addEventListener("maera:diagnostics", (event) => {
 
   function listen(port: number): Promise<number> {
     return new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(port, host, () => resolve(port));
+      const onError = (err: Error) => reject(err);
+      server.once('error', onError);
+      server.listen(port, host, () => {
+        server.removeListener('error', onError);
+        resolve(port);
+      });
     });
   }
 
-  let port = startPort;
+  let port: number | undefined;
   for (let p = startPort; p < startPort + 10; p++) {
     try {
       port = await listen(p);
@@ -465,13 +503,31 @@ window.addEventListener("maera:diagnostics", (event) => {
       if (!/address already in use/i.test(String(e))) throw e;
     }
   }
+  if (port === undefined) {
+    cleanup();
+    throw new Error(`Port ${startPort}-${startPort + 9} semuanya terpakai. Set PORT=<angka lain>.`);
+  }
 
   console.log(`maera dev: pages/`);
   console.log(`Dashboard aktif di http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);
 
-  process.on('SIGINT', () => {
+  const shutdown = () => {
     clearInterval(watcher);
-    server.close(() => process.exit(0));
-  });
+    for (const client of sseClients) {
+      try {
+        client.end();
+      } catch {
+        /* ignore */
+      }
+    }
+    sseClients.clear();
+    server.closeAllConnections?.();
+    server.close(() => {
+      cleanup();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
   await new Promise(() => {});
 }
