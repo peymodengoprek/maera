@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { compile, parseBinding } from "../src/index.js";
+import { compile, MAX_YAML_CHARS, parseBinding } from "../src/index.js";
 
 const example = readFileSync(new URL("../../../examples/index.maera", import.meta.url), "utf8");
 
@@ -686,4 +686,104 @@ test("penolakan cols < 1, cols > 12, rows < 1, rows > 6, dan nilai non-integer",
   assert.equal(byPath[7]!.path, "widgets[7].rows");
   assert.equal(byPath[7]!.code, "INVALID_TYPE");
   assert.equal(byPath[7]!.line, 30);
+});
+
+// ── Keamanan parser & prototipe ───────────────────────────────────
+
+test("hardening: type widget warisan prototipe tidak membuat compile() crash", () => {
+  for (const type of ["constructor", "__proto__", "toString"]) {
+    const src = `app:
+  title: T
+sources:
+  temp:
+    type: mock
+widgets:
+  - type: ${type}
+    bind: temp.value
+`;
+    let result: ReturnType<typeof compile> | undefined;
+    assert.doesNotThrow(() => {
+      result = compile(src);
+    }, type);
+    assert.equal(result!.ok, false, type);
+    assert.ok(
+      result!.errors.some((e) => e.code === "UNKNOWN_WIDGET"),
+      `type '${type}' harus ditolak sebagai widget tak dikenal`,
+    );
+  }
+});
+
+test("hardening: nama source warisan prototipe ditolak", () => {
+  for (const name of ["__proto__", "constructor", "prototype", "toString"]) {
+    const src = `app:
+  title: T
+sources:
+  ${JSON.stringify(name)}:
+    type: mock
+widgets: []
+`;
+    const r = compile(src);
+    assert.equal(r.ok, false, name);
+    const e = r.errors.find((d) => d.path === `sources.${name}`);
+    assert.ok(e, `path sources.${name} harus dilaporkan`);
+    assert.equal(e!.code, "INVALID_TYPE");
+  }
+});
+
+test("parseBinding menolak segmen prototipe", () => {
+  for (const ref of [
+    "__proto__.value",
+    "a.__proto__",
+    "constructor.value",
+    "a.constructor",
+    "prototype.value",
+    "a.prototype",
+  ]) {
+    assert.equal(parseBinding(ref), null, ref);
+  }
+  assert.deepEqual(parseBinding("a.value"), { s: "a", p: ["value"] });
+});
+
+test("hardening: tag YAML non-JSON ditolak", () => {
+  for (const title of [
+    "!!js/function 'function () { return 1; }'",
+    "!!binary aGVsbG8=",
+  ]) {
+    const r = compile(`app:\n  title: ${title}\nsources: {}\nwidgets: []\n`);
+    assert.equal(r.ok, false, title);
+    assert.equal(r.errors[0]!.code, "YAML_SYNTAX", title);
+  }
+});
+
+test("hardening: input YAML melebihi batas ukuran ditolak", () => {
+  const r = compile("a".repeat(MAX_YAML_CHARS + 1));
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0]!.code, "OUT_OF_RANGE");
+  assert.match(r.errors[0]!.message, /terlalu besar/);
+});
+
+test("hardening: URL menolak CRLF/kontrol & kredensial, menerima host lokal/privat", () => {
+  const rest = (url: string) =>
+    `app:\n  title: T\nsources:\n  x:\n    type: rest\n    url: ${JSON.stringify(url)}\nwidgets: []\n`;
+  const ws = (url: string) =>
+    `app:\n  title: T\nsources:\n  x:\n    type: websocket\n    url: ${JSON.stringify(url)}\nwidgets: []\n`;
+
+  assert.equal(compile(rest("http://127.0.0.1:8080")).ok, true);
+  assert.equal(compile(rest("http://localhost:3000/api")).ok, true);
+  assert.equal(compile(ws("ws://192.168.1.10:9001")).ok, true);
+  assert.equal(compile(ws("wss://localhost/mqtt")).ok, true);
+
+  for (const bad of [
+    "http://user:pass@localhost:8080",
+    "http://localhost:8080/\r\nX-Injected: 1",
+    "http://localhost:8080/\u0000",
+  ]) {
+    const r = compile(rest(bad));
+    assert.equal(r.ok, false, bad);
+    assert.equal(r.errors[0]!.path, "sources.x.url", bad);
+  }
+
+  const wsBad = compile(ws("ws://localhost:9001/\r\n"));
+  assert.equal(wsBad.ok, false);
+  assert.equal(wsBad.errors[0]!.path, "sources.x.url");
 });

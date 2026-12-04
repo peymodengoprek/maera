@@ -1,5 +1,6 @@
-import { load as loadYaml, type YAMLException } from "js-yaml";
+import { load as loadYaml, JSON_SCHEMA, type YAMLException } from "js-yaml";
 import { buildLineIndex, lookupLine, type PathSeg } from "./lines.js";
+import { isUnsafePathSegment } from "./security.js";
 import type {
   AppNode,
   Binding,
@@ -73,6 +74,28 @@ export interface SourceSpec {
 
 const PATTERN_HTTP = "^https?:\\/\\/";
 const PATTERN_WS = "^wss?:\\/\\/";
+
+/** Batas ukuran input index.maera (1 MB) agar parser tidak kehabisan memori. */
+export const MAX_YAML_CHARS = 1_048_576;
+
+const HTTP_PROTOCOLS = new Set(["http:", "https:"]);
+const WS_PROTOCOLS = new Set(["ws:", "wss:"]);
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+/** Validasi URL dengan `new URL()`: protokol, karakter kontrol/CRLF, dan kredensial. */
+function isValidSourceUrl(raw: string, protocols: Set<string>): boolean {
+  if (raw === "" || CONTROL_CHAR_RE.test(raw)) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (!protocols.has(parsed.protocol)) return false;
+  if (CONTROL_CHAR_RE.test(parsed.href)) return false;
+  if (parsed.username !== "" || parsed.password !== "") return false;
+  return true;
+}
 
 /** Spesifikasi source: satu sumber kebenaran untuk kunci, tipe, dan aturan wajib. */
 export const SOURCE_SPECS: Record<SourceType, SourceSpec> = {
@@ -234,7 +257,9 @@ const isNum = (v: unknown): v is number =>
 export function parseBinding(ref: string): Binding | null {
   if (!BINDING_RE.test(ref)) return null;
   const [s, ...p] = ref.split(".");
-  return { s: s!, p };
+  if (s === undefined) return null;
+  if (isUnsafePathSegment(s) || p.some(isUnsafePathSegment)) return null;
+  return { s, p };
 }
 
 /** Perkirakan kolom 1-based dari segmen jalur terakhir yang muncul di baris. */
@@ -302,7 +327,65 @@ function withSuggestion(message: string, suggestion?: string): string {
 let currentGroup = "schema";
 let currentStage = "schema";
 
+function makeFailure(
+  code: CompileErrorCode,
+  message: string,
+  group = "schema",
+): CompileResult {
+  const d: CompileError = {
+    code,
+    message,
+    path: "",
+    line: null,
+    column: null,
+    severity: "error",
+    group,
+    stage: group,
+    category: group,
+    suggestion: undefined,
+    suggestions: [],
+    suppressed: false,
+  };
+  return {
+    ok: false,
+    ast: null,
+    errors: [d],
+    diagnostics: [d],
+    warnings: [],
+    infos: [],
+    suppressed: [],
+    allDiagnostics: [d],
+    summary: { errors: 1, warnings: 0, infos: 0, suppressedCount: 0, total: 1 },
+    sourceRegistry: Object.create(null) as Record<string, "valid" | "invalid">,
+    invalidSources: [],
+    groups: { [group]: [d] },
+    grouped: { [group]: [d] },
+  };
+}
+
 export function compile(source: string): CompileResult {
+  try {
+    if (typeof source !== "string") {
+      return makeFailure("INVALID_TYPE", "Input index.maera harus berupa teks.");
+    }
+    return compileImpl(source);
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    return makeFailure("INVALID_TYPE", `Gagal mengompilasi input: ${detail}`);
+  }
+}
+
+function compileImpl(source: string): CompileResult {
+  currentGroup = "schema";
+  currentStage = "schema";
+  if (source.length > MAX_YAML_CHARS) {
+    return makeFailure(
+      "OUT_OF_RANGE",
+      `Input index.maera terlalu besar: ${source.length} karakter (maksimum ${MAX_YAML_CHARS}).`,
+      "yaml",
+    );
+  }
+
   const errors: CompileError[] = [];
   const warnings: CompileError[] = [];
   const infos: CompileError[] = [];
@@ -350,7 +433,7 @@ export function compile(source: string): CompileResult {
   // ── Tahap 1: Parse ──────────────────────────────────────────────
   let doc: unknown;
   try {
-    doc = loadYaml(source);
+    doc = loadYaml(source, { schema: JSON_SCHEMA });
   } catch (e) {
     const ye = e as YAMLException;
     const d = {
@@ -377,7 +460,7 @@ export function compile(source: string): CompileResult {
       suppressed: [],
       allDiagnostics: [d],
       summary: { errors: 1, warnings: 0, infos: 0, suppressedCount: 0, total: 1 },
-      sourceRegistry: {},
+      sourceRegistry: Object.create(null) as Record<string, "valid" | "invalid">,
       invalidSources: [],
       groups: { yaml: [d] },
       grouped: { yaml: [d] },
@@ -413,7 +496,7 @@ export function compile(source: string): CompileResult {
         suppressedCount: suppressed.length,
         total: allDiags.length + suppressed.length,
       },
-      sourceRegistry: {},
+      sourceRegistry: Object.create(null) as Record<string, "valid" | "invalid">,
       invalidSources: [],
       groups,
       grouped: groups,
@@ -428,7 +511,7 @@ export function compile(source: string): CompileResult {
   const srcResult = validateSources(doc["sources"], err, lineIndex);
   const sources = srcResult.sources;
   const invalidSources = srcResult.invalid;
-  const sourceRegistry: Record<string, "valid" | "invalid"> = {};
+  const sourceRegistry: Record<string, "valid" | "invalid"> = Object.create(null);
   if (isObj(doc["sources"])) {
     for (const name of Object.keys(doc["sources"] as Obj)) {
       sourceRegistry[name] = invalidSources.includes(name) ? "invalid" : "valid";
@@ -445,7 +528,7 @@ export function compile(source: string): CompileResult {
     if (!w.bind) continue;
     const idx = Number(w.id.slice(1));
     const name = w.bind.s;
-    if (name in sources) continue;
+    if (Object.hasOwn(sources, name)) continue;
     if (invalidSources.includes(name)) {
       diag(
         "UNKNOWN_SOURCE",
@@ -559,7 +642,7 @@ function validateSources(
   err: ErrFn,
   li: Map<string, number>,
 ): { sources: Record<string, SourceNode>; invalid: string[] } {
-  const out: Record<string, SourceNode> = {};
+  const out: Record<string, SourceNode> = Object.create(null);
   if (raw === undefined) {
     err("MISSING_FIELD", [], "Bagian `sources` wajib ada.");
     return { sources: out, invalid: [] };
@@ -580,6 +663,14 @@ function validateSources(
         "INVALID_TYPE",
         base,
         `Nama source '${name}' tidak valid (huruf/angka/_/-, tidak boleh diawali angka).`,
+      );
+      continue;
+    }
+    if (isUnsafePathSegment(name) || name === "toString") {
+      err(
+        "INVALID_TYPE",
+        base,
+        `Nama source '${name}' tidak valid (nama terlarang).`,
       );
       continue;
     }
@@ -697,11 +788,11 @@ function validateSources(
         );
         continue;
       }
-      if (!/^https?:\/\//i.test(url)) {
+      if (!isValidSourceUrl(url, HTTP_PROTOCOLS)) {
         err(
           "INVALID_TYPE",
           [...base, "url"],
-          "`url` harus diawali http:// atau https://.",
+          "`url` harus berupa URL http:// atau https:// yang valid tanpa kredensial.",
         );
         continue;
       }
@@ -729,11 +820,14 @@ function validateSources(
       }
       const writeUrl = def["write_url"];
       if (writeUrl !== undefined) {
-        if (typeof writeUrl !== "string" || !/^https?:\/\//i.test(writeUrl)) {
+        if (
+          typeof writeUrl !== "string" ||
+          !isValidSourceUrl(writeUrl, HTTP_PROTOCOLS)
+        ) {
           err(
             "INVALID_TYPE",
             [...base, "write_url"],
-            "`write_url` harus berupa teks diawali http:// atau https://.",
+            "`write_url` harus berupa URL http:// atau https:// yang valid tanpa kredensial.",
           );
           ok = false;
         }
@@ -775,11 +869,11 @@ function validateSources(
           "Source `websocket` wajib punya `url` berupa teks.",
         );
         ok = false;
-      } else if (!/^wss?:\/\//i.test(url)) {
+      } else if (!isValidSourceUrl(url, WS_PROTOCOLS)) {
         err(
           "INVALID_TYPE",
           [...base, "url"],
-          "`url` harus diawali ws:// atau wss://.",
+          "`url` harus berupa URL ws:// atau wss:// yang valid tanpa kredensial.",
         );
         ok = false;
       }
@@ -810,11 +904,11 @@ function validateSources(
           "Source `mqtt` wajib punya `url` berupa teks.",
         );
         ok = false;
-      } else if (!/^wss?:\/\//i.test(url)) {
+      } else if (!isValidSourceUrl(url, WS_PROTOCOLS)) {
         err(
           "INVALID_TYPE",
           [...base, "url"],
-          "`url` harus diawali ws:// atau wss://.",
+          "`url` harus berupa URL ws:// atau wss:// yang valid tanpa kredensial.",
         );
         ok = false;
       }
@@ -868,7 +962,9 @@ function validateSources(
       };
     }
   }
-  const invalid = Object.keys(raw as Obj).filter((name) => !(name in out));
+  const invalid = Object.keys(raw as Obj).filter(
+    (name) => !Object.hasOwn(out, name),
+  );
   return { sources: out, invalid };
 }
 
@@ -906,7 +1002,7 @@ function validateWidgets(
       );
       return;
     }
-    if (!(type in WIDGET_SPECS)) {
+    if (!Object.hasOwn(WIDGET_SPECS, type)) {
       const suggestion = nearestSuggestion(String(type), [...WIDGET_TYPES]);
       err(
         "UNKNOWN_WIDGET",

@@ -6,6 +6,7 @@ import type {
   Unsubscribe,
   WriteHandler,
 } from "./types.js";
+import { isUnsafePathSegment } from "./security.js";
 
 export interface StoreOptions {
   /** Maksimum entri riwayat per source (default 100) */
@@ -20,7 +21,9 @@ const WILDCARD = "*";
 export function readPath(data: unknown, path: readonly string[]): unknown {
   let cur: unknown = data;
   for (const key of path) {
+    if (isUnsafePathSegment(key)) return undefined;
     if (cur === null || typeof cur !== "object") return undefined;
+    if (!Object.hasOwn(cur, key)) return undefined;
     cur = (cur as Record<string, unknown>)[key];
   }
   return cur;
@@ -39,7 +42,11 @@ export class Store {
   readonly #now: () => number;
 
   constructor(opts: StoreOptions = {}) {
-    this.#limit = Math.max(1, opts.historyLimit ?? 100);
+    const limit = opts.historyLimit ?? 100;
+    this.#limit =
+      typeof limit === "number" && Number.isInteger(limit) && limit > 0
+        ? limit
+        : 100;
     this.#now = opts.now ?? Date.now;
   }
 
@@ -54,7 +61,14 @@ export class Store {
     // Salin agar subscriber yang unsub di tengah emisi tidak mengganggu iterasi.
     for (const key of [source, WILDCARD]) {
       const set = this.#listeners.get(key);
-      if (set) for (const fn of [...set]) fn(data, source);
+      if (!set) continue;
+      for (const fn of [...set]) {
+        try {
+          fn(data, source);
+        } catch {
+          // Error satu subscriber tidak boleh menghentikan subscriber lain.
+        }
+      }
     }
   }
 
@@ -88,6 +102,9 @@ export class Store {
     set.add(fn);
     return () => {
       set!.delete(fn);
+      if (set!.size === 0 && this.#listeners.get(source) === set) {
+        this.#listeners.delete(source);
+      }
     };
   }
 

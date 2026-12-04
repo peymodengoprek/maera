@@ -155,4 +155,83 @@ test("write rest: POST JSON default, write_url/write_method, reject saat gagal",
   await assert.rejects(() => store2.write({ s: "api", p: ["value"] }, 1));
 });
 
+// ── Ketahanan Store ───────────────────────────────────────────────
+
+test("Store: error satu subscriber tidak menghentikan subscriber lain", () => {
+  const s = createStore();
+  const seen: string[] = [];
+  s.sub("x", () => {
+    throw new Error("boom");
+  });
+  s.sub("x", (d) => seen.push(`x:${d["value"]}`));
+  s.sub("*", (_d, src) => seen.push(`*:${src}`));
+
+  assert.doesNotThrow(() => s.set("x", { value: 1 }));
+  assert.deepEqual(seen, ["x:1", "*:x"]);
+});
+
+test("Store: unsubscribe menghentikan langganan dan bisa berlangganan ulang", () => {
+  const s = createStore();
+  const seen: number[] = [];
+  const off = s.sub("x", (d) => seen.push(d["value"] as number));
+  s.set("x", { value: 1 });
+  off();
+  s.set("x", { value: 2 });
+  assert.deepEqual(seen, [1]);
+
+  const off2 = s.sub("x", (d) => seen.push(d["value"] as number));
+  s.set("x", { value: 3 });
+  off2();
+  s.set("x", { value: 4 });
+  assert.deepEqual(seen, [1, 3]);
+});
+
+test("Store: historyLimit tidak valid memakai default 100", () => {
+  for (const bad of [NaN, Infinity, -1, 0, 2.5]) {
+    const s = createStore({ historyLimit: bad });
+    for (let i = 0; i < 120; i++) s.set("x", { value: i });
+    assert.equal(s.history("x").length, 100, String(bad));
+  }
+});
+
+test("getBinding menolak segmen prototipe", () => {
+  const s = createStore();
+  s.set("t", { value: 1, nested: { value: 2 } });
+  assert.equal(s.getBinding({ s: "t", p: ["__proto__"] }), undefined);
+  assert.equal(s.getBinding({ s: "t", p: ["constructor"] }), undefined);
+  assert.equal(s.getBinding({ s: "t", p: ["nested", "prototype"] }), undefined);
+  assert.equal(s.getBinding({ s: "t", p: ["nested", "value"] }), 2);
+});
+
+test("mock source tetap berjalan saat subscriber melempar error", async () => {
+  const r = compile(
+    "app:\n  title: T\nsources:\n  t:\n    type: mock\n    interval: 50\nwidgets: []\n",
+  );
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const store = createStore();
+  store.sub("t", () => {
+    throw new Error("subscriber rusak");
+  });
+  const runner = startSources(r.ast, store);
+  await new Promise((res) => setTimeout(res, 140));
+  runner.stop();
+  assert.ok(store.history("t").length >= 2, "interval harus terus berjalan");
+});
+
+test("write mock menolak segmen jalur prototipe", async () => {
+  const r = compile(
+    "app:\n  title: T\nsources:\n  t:\n    type: mock\n    interval: 100000\nwidgets: []\n",
+  );
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const store = createStore();
+  const runner = startSources(r.ast, store);
+  await assert.rejects(
+    () => store.write({ s: "t", p: ["__proto__"] }, 1),
+    /tidak diizinkan/,
+  );
+  runner.stop();
+});
+
 

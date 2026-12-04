@@ -2,6 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WebSocketServer, WebSocket as WsClient } from "ws";
 import { createStore, startSources, type maeraAST } from "../src/index.js";
+import {
+  decodeMqttPackets,
+  MAX_MQTT_PACKET_SIZE,
+} from "../src/sources.js";
 
 // Polyfill globalThis.WebSocket jika belum ada (Node 18 & 20)
 if (!globalThis.WebSocket) {
@@ -429,5 +433,202 @@ test("runner rest: store.write memetakan key payload dari binding property dan f
   assert.deepEqual(lastReq.body, { path: "", value: "raw-val" });
 
   runner.stop();
+});
+
+// ── MQTT decoder & ketahanan lifecycle ────────────────────────────
+
+function encodeRemainingLength(n: number): number[] {
+  const out: number[] = [];
+  do {
+    let b = n % 128;
+    n = Math.floor(n / 128);
+    if (n > 0) b |= 128;
+    out.push(b);
+  } while (n > 0);
+  return out;
+}
+
+function rawPublish(topic: string, payload: string): Uint8Array {
+  const encoder = new TextEncoder();
+  const topicBytes = encoder.encode(topic);
+  const payloadBytes = encoder.encode(payload);
+  const remLen = 2 + topicBytes.length + payloadBytes.length;
+  const remBytes = encodeRemainingLength(remLen);
+  const packet = new Uint8Array(1 + remBytes.length + remLen);
+  let offset = 0;
+  packet[offset++] = 0x30;
+  packet.set(remBytes, offset);
+  offset += remBytes.length;
+  packet[offset++] = (topicBytes.length >> 8) & 0xff;
+  packet[offset++] = topicBytes.length & 0xff;
+  packet.set(topicBytes, offset);
+  offset += topicBytes.length;
+  packet.set(payloadBytes, offset);
+  return packet;
+}
+
+test("decoder MQTT: resync setelah Remaining Length 5-byte rusak dan menolak paket terlalu besar", () => {
+  // 0x80 berulang = continuation tanpa akhir hingga byte ke-5 -> malformed.
+  const malformed = new Uint8Array([
+    0x30, 0x80, 0x80, 0x80, 0x80, 0x01, 0xff,
+  ]);
+  const first = decodeMqttPackets(malformed);
+  assert.equal(first.packets.length, 0);
+  assert.ok(first.errors.length > 0);
+  assert.equal(first.rest.length, 0, "buffer rusak harus direset");
+
+  // Setelah reset, paket valid berikutnya dapat didekode (pulih).
+  const second = decodeMqttPackets(rawPublish("t", '{"v":1}'));
+  assert.equal(second.errors.length, 0);
+  assert.equal(second.packets.length, 1);
+  assert.equal(second.packets[0]!.packetType, 3);
+
+  const tooBig = new Uint8Array([
+    0x30,
+    ...encodeRemainingLength(MAX_MQTT_PACKET_SIZE + 1),
+  ]);
+  const third = decodeMqttPackets(tooBig);
+  assert.ok(third.errors.length > 0);
+  assert.equal(third.rest.length, 0);
+});
+
+test("decoder MQTT: frame belum lengkap ditahan tanpa error", () => {
+  const full = rawPublish("t", "1");
+  const partial = full.subarray(0, full.length - 1);
+  const r = decodeMqttPackets(partial);
+  assert.equal(r.errors.length, 0);
+  assert.equal(r.packets.length, 0);
+  assert.equal(r.rest.length, partial.length);
+});
+
+test("REST write: request dieksekusi serial per source", async () => {
+  const events: string[] = [];
+  const fakeFetch = ((_url: string, init?: RequestInit) => {
+    if (init?.method === "GET") {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    }
+    const value = (JSON.parse(init!.body as string) as { value: number }).value;
+    events.push(`start:${value}`);
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        events.push(`end:${value}`);
+        resolve({ ok: true, status: 200, json: async () => ({}) });
+      }, 25);
+    });
+  }) as unknown as typeof fetch;
+
+  const ast: Pick<maeraAST, "sources"> = {
+    sources: {
+      api: { type: "rest", url: "http://x/api", interval: 100000, line: 1 },
+    },
+  };
+  const store = createStore();
+  const runner = startSources(ast, store, { fetch: fakeFetch });
+
+  await Promise.all([
+    store.write({ s: "api", p: ["value"] }, 1),
+    store.write({ s: "api", p: ["value"] }, 2),
+  ]);
+  runner.stop();
+  assert.deepEqual(events, ["start:1", "end:1", "start:2", "end:2"]);
+});
+
+test("REST write: request in-flight dibatalkan saat stop()", async () => {
+  let aborted = false;
+  const fakeFetch = ((_url: string, init?: RequestInit) => {
+    if (init?.method === "GET") {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    }
+    return new Promise((_resolve, reject) => {
+      init!.signal?.addEventListener("abort", () => {
+        aborted = true;
+        reject(new Error("aborted"));
+      });
+    });
+  }) as unknown as typeof fetch;
+
+  const ast: Pick<maeraAST, "sources"> = {
+    sources: {
+      api: { type: "rest", url: "http://x/api", interval: 100000, line: 1 },
+    },
+  };
+  const store = createStore();
+  const runner = startSources(ast, store, { fetch: fakeFetch });
+
+  const pending = store.write({ s: "api", p: ["value"] }, 1);
+  await new Promise((r) => setTimeout(r, 20));
+  runner.stop();
+  await assert.rejects(pending, /aborted/);
+  assert.equal(aborted, true);
+});
+
+test("REST write menolak segmen jalur prototipe", async () => {
+  const writes: string[] = [];
+  const fakeFetch = ((url: string, init?: RequestInit) => {
+    if (init?.method !== "GET") writes.push(url);
+    return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+  }) as unknown as typeof fetch;
+
+  const ast: Pick<maeraAST, "sources"> = {
+    sources: {
+      api: { type: "rest", url: "http://x/api", interval: 100000, line: 1 },
+    },
+  };
+  const store = createStore();
+  const runner = startSources(ast, store, { fetch: fakeFetch });
+
+  await assert.rejects(
+    () => store.write({ s: "api", p: ["__proto__"] }, 1),
+    /tidak diizinkan/,
+  );
+  assert.equal(writes.length, 0);
+  runner.stop();
+});
+
+test("websocket: backoff tidak langsung reset saat koneksi diputus sesaat setelah open", async () => {
+  const times: number[] = [];
+
+  class FlakyWebSocket {
+    onopen: (() => void) | null = null;
+    onclose: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    readyState = 1;
+
+    constructor() {
+      times.push(Date.now());
+      setTimeout(() => this.onopen?.(), 0);
+      setTimeout(() => this.onclose?.(), 5);
+    }
+
+    close(): void {}
+    send(): void {}
+  }
+
+  const ast: Pick<maeraAST, "sources"> = {
+    sources: {
+      ws: {
+        type: "websocket",
+        url: "ws://127.0.0.1:1",
+        reconnect_ms: 50,
+        max_reconnect_ms: 400,
+        line: 1,
+      },
+    },
+  };
+  const store = createStore();
+  const runner = startSources(ast, store, {
+    WebSocket: FlakyWebSocket as unknown as typeof globalThis.WebSocket,
+    random: () => 0,
+  });
+
+  await new Promise((r) => setTimeout(r, 500));
+  runner.stop();
+
+  assert.ok(times.length >= 2, `harus ada reconnect, dapat ${times.length}`);
+  assert.ok(
+    times.length <= 6,
+    `backoff tidak boleh reset setiap open, dapat ${times.length} koneksi`,
+  );
 });
 

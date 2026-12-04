@@ -126,7 +126,15 @@ function extractDashboardBlocks(markdown: string): string[] {
       }
     } else if (fence) {
       if (language === "yaml" || language === "maera") {
-        blocks.push(buffer.join("\n"));
+        const code = buffer.join("\n");
+        // Hanya blok dashboard lengkap (app + sources + widgets) yang diuji.
+        if (
+          /(^|\n)app:/.test(code) &&
+          /(^|\n)sources:/.test(code) &&
+          /(^|\n)widgets:/.test(code)
+        ) {
+          blocks.push(code);
+        }
       }
       language = null;
       buffer = [];

@@ -1,5 +1,7 @@
 import { readPath, type Store } from "./store.js";
+import { isUnsafePathSegment } from "./security.js";
 import type {
+  Binding,
   maeraAST,
   MockSource,
   MqttSource,
@@ -17,7 +19,11 @@ export interface SourceRunnerOptions {
   random?: () => number;
   /** Dipanggil saat polling `rest` atau koneksi real-time gagal. Runner tetap lanjut. */
   onError?: (source: string, error: unknown) => void;
+  /** Batas waktu request REST dalam ms (default 30000). */
+  requestTimeoutMs?: number;
 }
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 export interface SourceRunner {
   /** Hentikan semua timer dan batalkan koneksi/request yang sedang berjalan. */
@@ -45,20 +51,27 @@ export function startSources(
   return { stop: () => stoppers.forEach((s) => s()) };
 }
 
+function assertSafePath(path: readonly string[]): void {
+  if (path.some(isUnsafePathSegment)) {
+    throw new Error("Jalur data mengandung segmen yang tidak diizinkan.");
+  }
+}
+
 function setPath(
   data: SourceData | undefined,
   path: readonly string[],
   value: unknown,
 ): SourceData {
-  const root: SourceData = data ? { ...data } : {};
+  assertSafePath(path);
+  const root: SourceData = data ? { ...data } : Object.create(null);
   let cur: Record<string, unknown> = root;
   for (let i = 0; i < path.length - 1; i++) {
     const key = path[i]!;
-    const next = cur[key];
+    const next = Object.hasOwn(cur, key) ? cur[key] : undefined;
     cur[key] =
       next !== null && typeof next === "object" && !Array.isArray(next)
         ? { ...(next as Record<string, unknown>) }
-        : {};
+        : Object.create(null);
     cur = cur[key] as Record<string, unknown>;
   }
   const leaf = path[path.length - 1];
@@ -67,18 +80,22 @@ function setPath(
 }
 
 function buildRestWritePayload(path: readonly string[], value: unknown): unknown {
+  assertSafePath(path);
   if (path.length > 0 && !(path.length === 1 && path[0] === "value")) {
-    const root: Record<string, unknown> = {};
+    const root: Record<string, unknown> = Object.create(null);
     let cur = root;
     for (let i = 0; i < path.length - 1; i++) {
-      const next: Record<string, unknown> = {};
+      const next: Record<string, unknown> = Object.create(null);
       cur[path[i]!] = next;
       cur = next;
     }
     cur[path[path.length - 1]!] = value;
     return root;
   }
-  return { path: path.join("."), value };
+  const payload: Record<string, unknown> = Object.create(null);
+  payload["path"] = path.join(".");
+  payload["value"] = value;
+  return payload;
 }
 
 /** Random walk di dalam [min, max]; emisi pertama langsung terjadi. */
@@ -128,17 +145,21 @@ function runRest(
   opts: SourceRunnerOptions,
 ): () => void {
   const doFetch = opts.fetch ?? globalThis.fetch;
+  const requestTimeout = opts.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let ctrl: AbortController | undefined;
+  let pollCtrl: AbortController | undefined;
+  const writeControllers = new Set<AbortController>();
+  let writeChain: Promise<void> = Promise.resolve();
 
   const poll = async () => {
-    ctrl = new AbortController();
+    pollCtrl = new AbortController();
+    const timeout = setTimeout(() => pollCtrl?.abort(), requestTimeout);
     try {
       const res = await doFetch(def.url, {
         method: "GET",
         headers: def.headers ?? {},
-        signal: ctrl.signal,
+        signal: pollCtrl.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status} dari ${def.url}`);
       const json: unknown = await res.json();
@@ -153,34 +174,58 @@ function runRest(
     } catch (e) {
       if (!stopped) opts.onError?.(name, e);
     } finally {
+      clearTimeout(timeout);
       if (!stopped) timer = setTimeout(poll, def.interval);
     }
   };
 
-  const unregisterWriter = store.registerWriter(name, async (binding, val) => {
+  const performWrite = async (binding: Binding, val: unknown): Promise<void> => {
     if (stopped) {
       throw new Error(`Source REST '${name}' sudah dihentikan.`);
     }
     const targetUrl = def.write_url ?? def.url;
     const method = (def.write_method ?? "POST").toUpperCase();
     const payload = buildRestWritePayload(binding.p, val);
-    const res = await doFetch(targetUrl, {
-      method,
-      headers: {
-        "Content-Type": "application/json",
-        ...(def.headers ?? {}),
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status} dari ${targetUrl}`);
-  });
+    const ctrl = new AbortController();
+    writeControllers.add(ctrl);
+    const timeout = setTimeout(() => ctrl.abort(), requestTimeout);
+    try {
+      const res = await doFetch(targetUrl, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          ...(def.headers ?? {}),
+        },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status} dari ${targetUrl}`);
+    } finally {
+      clearTimeout(timeout);
+      writeControllers.delete(ctrl);
+    }
+  };
+
+  const enqueueWrite = (binding: Binding, val: unknown): Promise<void> => {
+    const run = () => performWrite(binding, val);
+    const result = writeChain.then(run, run);
+    writeChain = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+
+  const unregisterWriter = store.registerWriter(name, enqueueWrite);
 
   void poll();
   return () => {
     stopped = true;
     unregisterWriter();
     if (timer) clearTimeout(timer);
-    ctrl?.abort();
+    pollCtrl?.abort();
+    for (const ctrl of writeControllers) ctrl.abort();
+    writeControllers.clear();
   };
 }
 
@@ -274,7 +319,7 @@ function runWebSocket(
     };
 
     ws.onopen = () => {
-      attempt = 0;
+      // Backoff baru direset setelah data valid diterima, bukan saat koneksi terbuka.
     };
 
     ws.onmessage = (event: MessageEvent) => {
@@ -295,7 +340,10 @@ function runWebSocket(
         }
 
         const data = parseMessageData(raw, def.path);
-        if (!stopped) store.set(name, data);
+        if (!stopped) {
+          store.set(name, data);
+          attempt = 0;
+        }
       } catch (e) {
         if (!stopped) opts.onError?.(name, e);
       }
@@ -369,27 +417,101 @@ function encodeRemainingLength(length: number): number[] {
   return bytes;
 }
 
+/** Batas aman ukuran satu paket MQTT (1 MB) agar buffer tidak tumbuh tanpa batas. */
+export const MAX_MQTT_PACKET_SIZE = 1_048_576;
+
+const MQTT_MAX_REMAINING_LENGTH = 268_435_455;
+
+type RemainingLengthResult =
+  | { status: "ok"; length: number; bytesRead: number }
+  | { status: "incomplete" }
+  | { status: "malformed"; message: string };
+
 function decodeRemainingLength(
   buf: Uint8Array,
   offset: number,
-): { length: number; bytesRead: number } {
+): RemainingLengthResult {
   let multiplier = 1;
   let value = 0;
   let bytesRead = 0;
-  let encodedByte: number;
-  do {
-    if (offset + bytesRead >= buf.length) {
-      throw new Error("Panjang tersisa tidak lengkap");
-    }
-    encodedByte = buf[offset + bytesRead]!;
-    value += (encodedByte & 127) * multiplier;
-    multiplier *= 128;
+  for (;;) {
+    if (offset + bytesRead >= buf.length) return { status: "incomplete" };
+    const encodedByte = buf[offset + bytesRead]!;
+    value += (encodedByte & 0x7f) * multiplier;
     bytesRead++;
-    if (multiplier > 128 * 128 * 128) {
-      throw new Error("Panjang tersisa MQTT melebihi batas 4 byte");
+    if ((encodedByte & 0x80) === 0) break;
+    if (bytesRead >= 4) {
+      return {
+        status: "malformed",
+        message: "Panjang tersisa MQTT melebihi batas 4 byte.",
+      };
     }
-  } while ((encodedByte & 128) !== 0);
-  return { length: value, bytesRead };
+    multiplier *= 128;
+  }
+  if (value > MQTT_MAX_REMAINING_LENGTH) {
+    return {
+      status: "malformed",
+      message: "Panjang tersisa MQTT melebihi batas maksimum protokol.",
+    };
+  }
+  if (value > MAX_MQTT_PACKET_SIZE) {
+    return {
+      status: "malformed",
+      message: `Paket MQTT melebihi batas aman ${MAX_MQTT_PACKET_SIZE} byte.`,
+    };
+  }
+  return { status: "ok", length: value, bytesRead };
+}
+
+export interface MqttFrame {
+  packetType: number;
+  flags: number;
+  body: Uint8Array;
+}
+
+export interface MqttDecodeResult {
+  packets: MqttFrame[];
+  /** Sisa byte yang belum membentuk paket lengkap (tunggu frame berikutnya). */
+  rest: Uint8Array;
+  /** Error header malformed; buffer direset agar decoder bisa pulih. */
+  errors: Error[];
+}
+
+/**
+ * Dekode satu atau lebih paket MQTT 3.1.1 dari buffer.
+ * - Byte belum lengkap -> dipertahankan di `rest` tanpa error.
+ * - Header malformed -> buffer dibuang (reset) dan error dilaporkan.
+ */
+export function decodeMqttPackets(buffer: Uint8Array): MqttDecodeResult {
+  const packets: MqttFrame[] = [];
+  const errors: Error[] = [];
+  let offset = 0;
+
+  while (offset < buffer.length) {
+    const byte1 = buffer[offset]!;
+    const remaining = decodeRemainingLength(buffer, offset + 1);
+
+    if (remaining.status === "incomplete") break;
+
+    if (remaining.status === "malformed") {
+      errors.push(new Error(remaining.message));
+      offset = buffer.length;
+      break;
+    }
+
+    const headerLen = 1 + remaining.bytesRead;
+    const totalLen = headerLen + remaining.length;
+    if (offset + totalLen > buffer.length) break;
+
+    packets.push({
+      packetType: byte1 >> 4,
+      flags: byte1 & 0x0f,
+      body: buffer.subarray(offset + headerLen, offset + totalLen),
+    });
+    offset += totalLen;
+  }
+
+  return { packets, rest: buffer.subarray(offset), errors };
 }
 
 function encodeUtf8String(str: string): Uint8Array {
@@ -594,36 +716,24 @@ function runMqtt(
         buffer = merged;
       }
 
-      let offset = 0;
-      while (offset < buffer.length) {
-        const byte1 = buffer[offset]!;
-        const packetType = byte1 >> 4;
-        const flags = byte1 & 0x0f;
-
-        let remLenRes;
-        try {
-          remLenRes = decodeRemainingLength(buffer, offset + 1);
-        } catch {
-          break;
-        }
-
-        const packetHeaderLen = 1 + remLenRes.bytesRead;
-        const totalPacketLen = packetHeaderLen + remLenRes.length;
-
-        if (offset + totalPacketLen > buffer.length) {
-          break;
-        }
-
-        const body = buffer.subarray(
-          offset + packetHeaderLen,
-          offset + totalPacketLen,
-        );
-        offset += totalPacketLen;
-
-        handlePacket(packetType, flags, body);
+      const decoded = decodeMqttPackets(buffer);
+      if (!stopped) {
+        for (const err of decoded.errors) opts.onError?.(name, err);
       }
+      for (const frame of decoded.packets) {
+        handlePacket(frame.packetType, frame.flags, frame.body);
+      }
+      buffer = decoded.rest;
 
-      buffer = buffer.subarray(offset);
+      if (buffer.length > MAX_MQTT_PACKET_SIZE + 5) {
+        buffer = new Uint8Array(0);
+        if (!stopped) {
+          opts.onError?.(
+            name,
+            new Error("Buffer MQTT melebihi batas maksimum; buffer direset."),
+          );
+        }
+      }
     };
 
     const handlePacket = (packetType: number, flags: number, body: Uint8Array) => {
@@ -640,7 +750,7 @@ function runMqtt(
         }
 
         connected = true;
-        attempt = 0;
+        // Backoff baru direset setelah data valid diterima (lihat PUBLISH).
         packetIdCounter = (packetIdCounter % 65535) + 1;
         try {
           ws.send(buildSubscribePacket(def.topic, packetIdCounter));
@@ -679,7 +789,10 @@ function runMqtt(
           const payloadStr = textDecoder.decode(body.subarray(pos));
           try {
             const data = parseMessageData(payloadStr, def.path);
-            if (!stopped) store.set(name, data);
+            if (!stopped) {
+              store.set(name, data);
+              attempt = 0;
+            }
           } catch (e) {
             if (!stopped) opts.onError?.(name, e);
           }

@@ -2,12 +2,14 @@ export {
   BINDING_PATTERN,
   compile,
   CONDITIONAL_WIDGETS,
+  MAX_YAML_CHARS,
   parseBinding,
   SOURCE_SPECS,
   WIDGET_SPECS,
   WIDGET_TYPES,
 } from "./compiler.js";
 export type { FieldSpec, SourceSpec, SourceType, WidgetSpec } from "./compiler.js";
+export { isUnsafePathSegment } from "./security.js";
 export { generateSchema } from "./schema.js";
 export type { JsonSchema } from "./schema.js";
 export {
