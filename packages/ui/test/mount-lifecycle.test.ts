@@ -200,3 +200,47 @@ test("mount dua kali menghasilkan satu #maera-styles, destroy pertama tetap meng
   handle2.destroy();
   assert.equal(doc.querySelectorAll("#maera-styles").length, 0, "style tag harus dihapus setelah destroy kedua");
 });
+
+test("UI-28: pemanggilan handle.destroy() dua kali berturut-turut bersifat idempoten tanpa throw", () => {
+  const { container } = setupDOM();
+  const res = compile(YAML);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const handle = mount(container, res.ast, { run: false });
+  assert.doesNotThrow(() => {
+    handle.destroy();
+    handle.destroy();
+  });
+  assert.equal(container.childElementCount, 0);
+});
+
+test("UI-28: widget chart berhenti merespons pembaruan Store setelah handle.destroy()", () => {
+  const { container } = setupDOM();
+  const res = compile(`
+    app:
+      title: Chart Lifecycle
+    sources:
+      dev:
+        type: mock
+    widgets:
+      - type: chart
+        bind: dev.load
+  `);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const store = createStore();
+  const handle = mount(container, res.ast, { store, run: false });
+  const line = container.querySelector<SVGElement>(".maera-chart-line")!;
+
+  store.set("dev", { load: 10 });
+  store.set("dev", { load: 20 });
+  const dBefore = line.getAttribute("d");
+  assert.match(dBefore ?? "", /^M/);
+
+  handle.destroy();
+
+  store.set("dev", { load: 99 });
+  assert.equal(line.getAttribute("d"), dBefore, "chart line tidak boleh berubah setelah destroy()");
+});

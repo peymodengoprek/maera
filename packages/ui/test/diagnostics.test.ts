@@ -279,3 +279,94 @@ widgets:
 
   view.destroy();
 });
+
+test("UI-27: fallback tombol salin menampilkan Gagal menyalin saat clipboard dan execCommand gagal", async () => {
+  const { window, doc } = setupDOM();
+  const view = createDiagnosticsView(doc);
+
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: undefined,
+    configurable: true,
+  });
+  Object.defineProperty(doc, "execCommand", {
+    value: () => false,
+    configurable: true,
+  });
+
+  view.update(errorPayload());
+  const copy = doc.querySelector<HTMLButtonElement>(".maera-diagnostics-copy")!;
+  copy.dispatchEvent(new window.Event("click"));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(copy.textContent, "Gagal menyalin");
+  assert.equal(copy.dataset["state"], "failed");
+
+  view.destroy();
+});
+
+test("UI-27: update(null) dan update(undefined) membersihkan overlay dan panel diagnostik", () => {
+  const { doc } = setupDOM();
+  const view = createDiagnosticsView(doc);
+
+  view.update(errorPayload());
+  assert.ok(doc.querySelector(".maera-diagnostics-overlay"));
+  view.update(null);
+  assert.equal(doc.querySelector(".maera-diagnostics-overlay"), null);
+  assert.equal(doc.querySelector(".maera-diagnostics-panel"), null);
+
+  view.update(warningPayload());
+  assert.ok(doc.querySelector(".maera-diagnostics-panel"));
+  view.update(undefined);
+  assert.equal(doc.querySelector(".maera-diagnostics-overlay"), null);
+  assert.equal(doc.querySelector(".maera-diagnostics-panel"), null);
+
+  view.destroy();
+});
+
+test("UI-27: payload summary.errors > 0 dengan diagnostics kosong tetap merender overlay tanpa throw", () => {
+  const { doc } = setupDOM();
+  const view = createDiagnosticsView(doc);
+
+  const payload: DiagnosticPayload = {
+    version: 1,
+    ok: false,
+    file: "index.maera",
+    summary: { errors: 1, warnings: 0, infos: 0, suppressedCount: 0, total: 1 },
+    text: "Kompilasi gagal total.",
+    diagnostics: [],
+    groups: [],
+  };
+
+  view.update(payload);
+  const overlay = doc.querySelector<HTMLElement>(".maera-diagnostics-overlay");
+  assert.ok(overlay, "Overlay harus tetap dirender");
+  assert.match(overlay.textContent ?? "", /Kompilasi gagal total\./);
+
+  view.destroy();
+});
+
+test("UI-27: suggestionOf tidak menampilkan kotak saran duplikat jika message sudah memuat saran", () => {
+  const { doc } = setupDOM();
+  const view = createDiagnosticsView(doc);
+
+  const dupDiag: PayloadDiagnostic = {
+    ...ERROR_DIAGNOSTIC,
+    message: "Widget 'guage' tidak dikenal. Mungkin maksud Anda: gauge.",
+    suggestion: "gauge",
+    suggestions: ["gauge"],
+  };
+  const payload: DiagnosticPayload = {
+    ...errorPayload(),
+    diagnostics: [dupDiag],
+    groups: [{ name: "schema", diagnostics: [dupDiag] }],
+  };
+
+  view.update(payload);
+  assert.equal(
+    doc.querySelector(".maera-diagnostic-suggestion"),
+    null,
+    "Kotak saran duplikat tidak boleh dirender bila message sudah memuat saran",
+  );
+
+  view.destroy();
+});

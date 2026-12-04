@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Window } from "happy-dom";
-import { compile, createStore } from "@maera-js/core";
+import { compile, createStore, type maeraAST } from "@maera-js/core";
+import * as uiIndex from "../src/index.js";
 import { mount } from "../src/mount.js";
 import { CSS } from "../src/styles.js";
+import { registerWidget } from "../src/widgets.js";
 
 function setupDOM() {
   const window = new Window();
@@ -1433,9 +1435,9 @@ test("CSS resets html/body margin and .maera fills viewport height", () => {
 });
 
 test("UI-24: renderer edge cases chart & gauge", () => {
-  // 0 data points: chart renders with empty line/area
+  // 0 data points: chart renders with empty line/area and no NaN
   {
-    const { window, container } = setupDOM();
+    const { container } = setupDOM();
     const res = compile(`
       app:
         title: Test
@@ -1449,21 +1451,22 @@ test("UI-24: renderer edge cases chart & gauge", () => {
     assert.ok(res.ok);
     if (!res.ok) return;
     const store = createStore();
-    mount(res.ast, container, { store, run: false });
+    const handle = mount(container, res.ast, { store, run: false });
     const chartSvg = container.querySelector<SVGElement>(".maera-chart-svg");
     assert.ok(chartSvg, "chart SVG harus ter-render meski 0 data");
     const line = container.querySelector<SVGElement>(".maera-chart-line");
     const area = container.querySelector<SVGElement>(".maera-chart-area");
     assert.ok(line && area, "line & area harus ada");
-    // pastikan d atribut tidak mengandung NaN
+    assert.equal(line.getAttribute("d"), "");
+    assert.equal(area.getAttribute("d"), "");
     assert.ok(!/NaN/.test(line.getAttribute("d") ?? ""));
     assert.ok(!/NaN/.test(area.getAttribute("d") ?? ""));
-    handleDestroy();
+    handle.destroy();
   }
-  
-  // 1 data point: chart shows single circle di tengah
+
+  // 1 data point: chart shows single circle
   {
-    const { window, container } = setupDOM();
+    const { container } = setupDOM();
     const res = compile(`
       app:
         title: Test
@@ -1473,28 +1476,24 @@ test("UI-24: renderer edge cases chart & gauge", () => {
       widgets:
         - type: chart
           bind: dev.load
-          points: 1
     `);
     assert.ok(res.ok);
     if (!res.ok) return;
     const store = createStore();
     store.set("dev", { load: 42 });
-    mount(res.ast, container, { store, run: false });
+    const handle = mount(container, res.ast, { store, run: false });
     const chartSvg = container.querySelector<SVGElement>(".maera-chart-svg")!;
-    const point = chartSvg.querySelector<SVGElement>(".maera-chart-point");
-    assert.ok(point, "harus ada circle titik untuk 1 data");
-    const display = point.getAttribute("display");
-    assert.equal(display, "inline", "display harus inline");
-    // pastikan d attribute tidak NaN
-    const line = chartSvg.querySelector<SVGElement>(".maera-chart-line");
-    assert.ok(line, "line masih boleh ada");
-    assert.ok(!/NaN/.test(line?.getAttribute("d") ?? ""));
-    handleDestroy();
+    const point = chartSvg.querySelector<SVGElement>("circle.maera-chart-point");
+    assert.ok(point, "harus ada <circle> titik untuk 1 data");
+    assert.equal(point.getAttribute("display"), "inline", "display harus inline");
+    const line = chartSvg.querySelector<SVGElement>(".maera-chart-line")!;
+    assert.ok(!/NaN/.test(line.getAttribute("d") ?? ""));
+    handle.destroy();
   }
-  
-  // NaN/Infinity values: chart filters finite, should not NaN in d
+
+  // NaN/Infinity values: chart filters finite values and never produces NaN in d
   {
-    const { window, container } = setupDOM();
+    const { container } = setupDOM();
     const res = compile(`
       app:
         title: Test
@@ -1509,42 +1508,105 @@ test("UI-24: renderer edge cases chart & gauge", () => {
     if (!res.ok) return;
     const store = createStore();
     store.set("dev", { load: NaN });
-    mount(res.ast, container, { store, run: false });
+    store.set("dev", { load: Infinity });
+    store.set("dev", { load: -Infinity });
+    const handle = mount(container, res.ast, { store, run: false });
     const chartSvg = container.querySelector<SVGElement>(".maera-chart-svg")!;
-    const line = chartSvg.querySelector<SVGElement>(".maera-chart-line");
-    assert.ok(line, "line harus tetap ada");
+    const line = chartSvg.querySelector<SVGElement>(".maera-chart-line")!;
+    const area = chartSvg.querySelector<SVGElement>(".maera-chart-area")!;
+    assert.equal(line.getAttribute("d"), "");
+    assert.equal(area.getAttribute("d"), "");
+
+    store.set("dev", { load: 10 });
+    store.set("dev", { load: NaN });
+    store.set("dev", { load: 20 });
+    assert.match(line.getAttribute("d") ?? "", /^M/);
     assert.ok(!/NaN/.test(line.getAttribute("d") ?? ""));
-    handleDestroy();
+    assert.ok(!/NaN/.test(area.getAttribute("d") ?? ""));
+    handle.destroy();
   }
-  
-  // Flat min===max for gauge: min=5 max=5, value=5 shows full
+
+  // Flat line min === max & invalid points prop: chart renders cleanly without NaN
   {
-    const { window, container } = setupDOM();
-    const res = compile(`
-      app:
-        title: Test
-      sources:
-        dev:
-          type: mock
-          min: 5
-          max: 5.001
-      widgets:
-        - type: gauge
-          bind: dev.level
-          min: 5
-          max: 5.001
-    `);
-    assert.ok(res.ok);
-    if (!res.ok) return;
+    const { container } = setupDOM();
+    const ast: maeraAST = {
+      app: { title: "Test", theme: "light", columns: 12 },
+      sources: { dev: { type: "mock", interval: 1000, min: 0, max: 10, line: null } },
+      widgets: [
+        {
+          id: "w-chart-flat",
+          type: "chart",
+          bind: { s: "dev", p: ["load"] },
+          cols: 6,
+          rows: 2,
+          props: { min: 5, max: 5, points: 1 },
+          line: null,
+        },
+        {
+          id: "w-chart-bad-points",
+          type: "chart",
+          bind: { s: "dev", p: ["load"] },
+          cols: 6,
+          rows: 2,
+          props: { points: "invalid" },
+          line: null,
+        },
+      ],
+    };
+    const store = createStore();
+    store.set("dev", { load: 5 });
+    store.set("dev", { load: 5 });
+    store.set("dev", { load: 5 });
+    const handle = mount(container, ast, { store, run: false });
+    const lines = container.querySelectorAll<SVGElement>(".maera-chart-line");
+    const areas = container.querySelectorAll<SVGElement>(".maera-chart-area");
+    assert.equal(lines.length, 2);
+    for (const line of lines) {
+      assert.match(line.getAttribute("d") ?? "", /^M/);
+      assert.ok(!/NaN/.test(line.getAttribute("d") ?? ""));
+    }
+    for (const area of areas) {
+      assert.ok(!/NaN/.test(area.getAttribute("d") ?? ""));
+    }
+    handle.destroy();
+  }
+
+  // Flat min === max for gauge (via AST langsung): min=5 max=5, value=5 shows full, value=4 hidden, no NaN
+  {
+    const { container } = setupDOM();
+    const ast: maeraAST = {
+      app: { title: "Test", theme: "light", columns: 12 },
+      sources: { dev: { type: "mock", interval: 1000, min: 0, max: 10, line: null } },
+      widgets: [
+        {
+          id: "w-gauge-flat",
+          type: "gauge",
+          bind: { s: "dev", p: ["level"] },
+          cols: 4,
+          rows: 2,
+          props: { min: 5, max: 5 },
+          line: null,
+        },
+      ],
+    };
     const store = createStore();
     store.set("dev", { level: 5 });
-    const handle = mount(res.ast, container, { store, run: false });
-    const gaugeSvg = container.querySelector<SVGElement>(".maera-gauge")!;
-}
+    const handle = mount(container, ast, { store, run: false });
+    const fill = container.querySelector<SVGElement>(".maera-gauge-fill")!;
+    assert.equal(fill.getAttribute("visibility"), "visible");
+    assert.equal(fill.getAttribute("stroke-dasharray"), "100 100");
+    assert.ok(!/NaN/.test(fill.getAttribute("stroke-dasharray") ?? ""));
 
-// gauge value di luar min..max
+    store.set("dev", { level: 4 });
+    assert.equal(fill.getAttribute("visibility"), "hidden");
+    assert.equal(fill.getAttribute("stroke-dasharray"), "0 100");
+    assert.ok(!/NaN/.test(fill.getAttribute("stroke-dasharray") ?? ""));
+    handle.destroy();
+  }
+
+  // gauge value di luar min..max (clamped 0..100)
   {
-    const { window, container } = setupDOM();
+    const { container } = setupDOM();
     const res = compile(`
       app:
         title: Test
@@ -1561,16 +1623,20 @@ test("UI-24: renderer edge cases chart & gauge", () => {
     if (!res.ok) return;
     const store = createStore();
     store.set("dev", { level: 150 });
-    mount(res.ast, container, { store, run: false });
-    const gaugeSvg = container.querySelector<SVGElement>(".maera-gauge")!;
-    const fill = gaugeSvg.querySelector<SVGElement>(".maera-gauge-fill")!;
-    assert.equal(fill.getAttribute("visibility"), "hidden", "nilai di atas max harus hidden");
-    handleDestroy();
+    const handle = mount(container, res.ast, { store, run: false });
+    const fill = container.querySelector<SVGElement>(".maera-gauge-fill")!;
+    assert.equal(fill.getAttribute("visibility"), "visible", "nilai di atas max harus clamped ke penuh (visible)");
+    assert.equal(fill.getAttribute("stroke-dasharray"), "100 100");
+
+    store.set("dev", { level: -10 });
+    assert.equal(fill.getAttribute("visibility"), "hidden", "nilai di bawah min harus hidden");
+    assert.equal(fill.getAttribute("stroke-dasharray"), "0 100");
+    handle.destroy();
   }
-  
-  // gauge non-finite value
+
+  // gauge non-finite value (NaN / Infinity)
   {
-    const { window, container } = setupDOM();
+    const { container } = setupDOM();
     const res = compile(`
       app:
         title: Test
@@ -1587,14 +1653,77 @@ test("UI-24: renderer edge cases chart & gauge", () => {
     if (!res.ok) return;
     const store = createStore();
     store.set("dev", { level: NaN });
-    mount(res.ast, container, { store, run: false });
-    const gaugeSvg = container.querySelector<SVGElement>(".maera-gauge")!;
-    const fill = gaugeSvg.querySelector<SVGElement>(".maera-gauge-fill")!;
+    const handle = mount(container, res.ast, { store, run: false });
+    const fill = container.querySelector<SVGElement>(".maera-gauge-fill")!;
     assert.equal(fill.getAttribute("visibility"), "hidden", "NaN harus hidden");
-    handleDestroy();
+    assert.ok(!/NaN/.test(fill.getAttribute("stroke-dasharray") ?? ""));
+
+    store.set("dev", { level: Infinity });
+    assert.equal(fill.getAttribute("visibility"), "hidden", "Infinity harus hidden");
+    assert.ok(!/NaN/.test(fill.getAttribute("stroke-dasharray") ?? ""));
+    handle.destroy();
   }
 });
 
-function handleDestroy() {
-  // helper to dismiss any pending microtasks
-}
+test("UI-28: widget tak dikenal merender .maera-unsupported dan error boundary melindungi widget lain", () => {
+  const { container } = setupDOM();
+  registerWidget("throwing-widget-test" as never, () => {
+    throw new Error("boom custom");
+  });
+
+  const ast = {
+    app: { title: "Edge", theme: "light", columns: 12 },
+    sources: { dev: { type: "mock", interval: 1000, min: 0, max: 10, line: null } },
+    widgets: [
+      { id: "w-unknown", type: "nonexistent-widget", cols: 4, rows: 1, props: {}, line: null },
+      { id: "w-throws", type: "throwing-widget-test", cols: 4, rows: 1, props: {}, line: null },
+      { id: "w-ok", type: "text", cols: 4, rows: 1, props: { content: "Tetap aman" }, line: null },
+    ],
+  } as unknown as maeraAST;
+
+  const handle = mount(container, ast, { run: false });
+  const unknownCard = container.querySelector<HTMLElement>('[data-id="w-unknown"]')!;
+  const unknownUnsupported = unknownCard.querySelector<HTMLElement>(".maera-unsupported");
+  assert.ok(unknownUnsupported, "widget tak dikenal harus merender .maera-unsupported");
+  assert.match(unknownUnsupported.textContent ?? "", /belum didukung/);
+
+  const throwsCard = container.querySelector<HTMLElement>('[data-id="w-throws"]')!;
+  const throwsUnsupported = throwsCard.querySelector<HTMLElement>(".maera-unsupported");
+  assert.ok(throwsUnsupported, "widget yang melempar error harus merender pesan gagal");
+  assert.match(throwsUnsupported.textContent ?? "", /Gagal merender widget: boom custom/);
+
+  const okCard = container.querySelector<HTMLElement>('[data-id="w-ok"]')!;
+  assert.equal(okCard.querySelector(".maera-text")?.textContent, "Tetap aman");
+
+  handle.destroy();
+});
+
+test("UI-28: kontrol switch dan slider tanpa bind ter-render disabled", () => {
+  const { container } = setupDOM();
+  const ast: maeraAST = {
+    app: { title: "Controls", theme: "light", columns: 12 },
+    sources: {},
+    widgets: [
+      { id: "w-sw", type: "switch", cols: 6, rows: 1, props: { label: "Saklar" }, line: null },
+      { id: "w-sl", type: "slider", cols: 6, rows: 1, props: { min: 0, max: 10 }, line: null },
+    ],
+  };
+
+  const handle = mount(container, ast, { run: false });
+  const swInput = container.querySelector<HTMLInputElement>('[data-id="w-sw"] .maera-switch-input')!;
+  const slInput = container.querySelector<HTMLInputElement>('[data-id="w-sl"] .maera-slider-input')!;
+  assert.equal(swInput.disabled, true);
+  assert.equal(slInput.disabled, true);
+
+  handle.destroy();
+});
+
+test("UI-28: seluruh ekspor publik utama tersedia dari packages/ui/src/index.ts", () => {
+  assert.equal(typeof uiIndex.mount, "function");
+  assert.equal(typeof uiIndex.createDiagnosticsView, "function");
+  assert.equal(typeof uiIndex.registerWidget, "function");
+  assert.equal(typeof uiIndex.formatValue, "function");
+  assert.equal(typeof uiIndex.ratio, "function");
+  assert.equal(typeof uiIndex.toBool, "function");
+  assert.equal(typeof uiIndex.chartPath, "function");
+});
