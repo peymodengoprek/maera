@@ -7,7 +7,6 @@ export interface RouterOptions {
   el?: HTMLElement | string | null;
   target?: HTMLElement | string | null;
   store?: Store;
-  manageSources?: boolean;
   fetch?: typeof globalThis.fetch;
   sourceOptions?: SourceRunnerOptions;
   onError?: (source: string, error: unknown) => void;
@@ -21,6 +20,16 @@ export interface CachedPage {
   ast: maeraAST | null;
   doc: Document;
 }
+
+interface FetchResult {
+  page: CachedPage;
+  cacheable: boolean;
+  is404: boolean;
+}
+
+const MAX_CACHE_ENTRIES = 50;
+const DANGEROUS_TAGS = "script, iframe, object, embed";
+const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "formaction", "poster", "data", "srcset"]);
 
 function isElementLike(v: unknown): v is HTMLElement {
   return !!v && typeof v === "object" && typeof (v as HTMLElement).appendChild === "function" && typeof (v as HTMLElement).ownerDocument !== "undefined";
@@ -62,12 +71,64 @@ function normalizeAst(input: unknown): maeraAST | null {
   return null;
 }
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      sorted[key] = canonicalize(record[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 function sourceSignature(name: string, def: unknown): string {
   try {
-    return `${name}:${JSON.stringify(def)}`;
+    return `${name}:${JSON.stringify(canonicalize(def))}`;
   } catch {
     return `${name}:${String(def)}`;
   }
+}
+
+function isDangerousUrlValue(raw: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  const normalized = raw.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+  return normalized.startsWith("javascript:") || normalized.startsWith("data:") || normalized.startsWith("vbscript:");
+}
+
+function extractSafeStaticHtml(doc: Document): string {
+  const srcRoot = doc.getElementById("maera-root") ?? doc.body;
+  if (!srcRoot) return "";
+  const clone = srcRoot.cloneNode(true) as Element;
+  for (const el of Array.from(clone.querySelectorAll(DANGEROUS_TAGS))) {
+    el.remove();
+  }
+  for (const el of [clone, ...Array.from(clone.querySelectorAll("*"))]) {
+    for (const attr of Array.from(el.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith("on")) {
+        el.removeAttribute(attr.name);
+        continue;
+      }
+      if (URL_ATTRS.has(name)) {
+        if (name === "srcset") {
+          const hasUnsafe = attr.value.split(",").some((part: string) => isDangerousUrlValue(part.trim().split(/\s+/)[0] ?? ""));
+          if (hasUnsafe) el.removeAttribute(attr.name);
+        } else if (isDangerousUrlValue(attr.value)) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+  }
+  return clone.innerHTML;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
 }
 
 export class Router {
@@ -76,40 +137,28 @@ export class Router {
   #win: Window & typeof globalThis;
   #root: HTMLElement;
   #store: Store;
+  #ownsStore: boolean;
   #runners: Map<string, SourceRunner> = new Map();
   #mount: MountHandle | null = null;
   #cache: Map<string, CachedPage> = new Map();
-  #prefetchCache: Map<string, Promise<CachedPage>> = new Map();
+  #prefetchCache: Map<string, Promise<FetchResult>> = new Map();
   #destroyed = false;
-  #navigating = false;
+  #navToken = 0;
+  #navController: AbortController | null = null;
   #sourceOpts: SourceRunnerOptions;
   #fetchImpl: typeof globalThis.fetch;
   #clickHandler: (e: Event) => void;
   #popHandler: () => void;
 
   constructor(rootOrOptions?: HTMLElement | string | RouterOptions | null, options?: RouterOptions) {
-    let opts: RouterOptions = {};
-    if (rootOrOptions && typeof rootOrOptions === "object" && !isElementLike(rootOrOptions) && !(rootOrOptions instanceof String)) {
-      // could be options object
-      const o = rootOrOptions as Record<string, unknown>;
-      if ("root" in o || "container" in o || "store" in o || "fetch" in o || "sourceOptions" in o || "theme" in o || "onError" in o) {
-        opts = rootOrOptions as RouterOptions;
-      } else if (typeof (rootOrOptions as { appendChild?: unknown }).appendChild === "function") {
-        opts = { ...(options ?? {}), root: rootOrOptions as HTMLElement };
-      } else {
-        opts = { ...(options ?? {}), ...((rootOrOptions as RouterOptions) ?? {}) };
-      }
-    } else if (typeof rootOrOptions === "string") {
+    let opts: RouterOptions;
+    if (typeof rootOrOptions === "string" || isElementLike(rootOrOptions)) {
       opts = { ...(options ?? {}), root: rootOrOptions };
-    } else if (isElementLike(rootOrOptions)) {
-      opts = { ...(options ?? {}), root: rootOrOptions as HTMLElement };
-    } else if (rootOrOptions == null) {
-      opts = options ?? {};
+    } else if (rootOrOptions && typeof rootOrOptions === "object") {
+      opts = { ...(rootOrOptions as RouterOptions), ...(options ?? {}) };
     } else {
-      opts = { ...(options ?? {}), ...(rootOrOptions as RouterOptions) };
+      opts = { ...(options ?? {}) };
     }
-
-    if (options) opts = { ...opts, ...options };
 
     this.#options = opts;
     const docCandidate = isElementLike(opts.root ?? opts.container ?? opts.el ?? opts.target)
@@ -123,6 +172,7 @@ export class Router {
     this.#win = (baseDoc.defaultView ?? (typeof window !== "undefined" ? window : null)) as Window & typeof globalThis;
     if (!this.#win) throw new Error("Router membutuhkan window.");
     this.#root = resolveRoot(opts, this.#doc);
+    this.#ownsStore = !opts.store;
     this.#store = opts.store ?? createStore();
     this.#sourceOpts = opts.sourceOptions ?? {};
     if (opts.onError) {
@@ -145,8 +195,47 @@ export class Router {
     return this.#root;
   }
 
+  #validateUrl(rawUrl: string): URL | null {
+    if (this.#win.location.protocol === "file:") return null;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl, this.#win.location.href);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.origin !== this.#win.location.origin) return null;
+    return parsed;
+  }
+
+  #validateResponseUrl(resUrl: string | undefined): string | null {
+    if (!resUrl) return null;
+    const validated = this.#validateUrl(resUrl);
+    if (!validated) {
+      throw new Error(`Redirect lintas origin atau protokol tidak diizinkan: ${resUrl}`);
+    }
+    return validated.href;
+  }
+
+  #cacheKey(url: string): string {
+    const parsed = new URL(url, this.#win.location.href);
+    parsed.hash = "";
+    return parsed.href;
+  }
+
+  #setCache(key: string, page: CachedPage): void {
+    if (this.#cache.has(key)) {
+      this.#cache.delete(key);
+    } else if (this.#cache.size >= MAX_CACHE_ENTRIES) {
+      const oldest = this.#cache.keys().next().value;
+      if (oldest !== undefined) this.#cache.delete(oldest);
+    }
+    this.#cache.set(key, page);
+  }
+
   #onClick(e: Event): void {
     if (this.#destroyed) return;
+    if (this.#win.location.protocol === "file:") return;
     const target = e.target as Node | null;
     let a: HTMLAnchorElement | null = null;
     let cur: Node | null = target;
@@ -160,97 +249,124 @@ export class Router {
     if (a.target === "_blank") return;
     if (a.hasAttribute("download")) return;
     if (hrefAttr.trim().startsWith("#")) return;
-    let url: URL;
-    try {
-      url = new URL(hrefAttr, this.#win.location.href);
-    } catch {
-      return;
-    }
-    if (url.origin !== this.#win.location.origin) return;
+    const url = this.#validateUrl(hrefAttr);
+    if (!url) return;
     if (url.hash && url.pathname === this.#win.location.pathname && url.search === this.#win.location.search) return;
     e.preventDefault();
     void this.push(url.href);
   }
 
   #onPopState(): void {
-    if (this.#destroyed || this.#navigating) return;
+    if (this.#destroyed) return;
     void this.#navigate(this.#win.location.href, "none");
   }
 
-  async #fetchAndCache(url: string): Promise<CachedPage> {
-    const key = new URL(url, this.#win.location.href).href;
-    if (this.#cache.has(key)) return this.#cache.get(key)!;
-    let existing = this.#prefetchCache.get(key);
+  async #fetchAndCache(url: string, signal?: AbortSignal): Promise<FetchResult> {
+    const key = this.#cacheKey(url);
+    const cached = this.#cache.get(key);
+    if (cached) {
+      this.#setCache(key, cached);
+      return { page: cached, cacheable: true, is404: false };
+    }
+    const existing = this.#prefetchCache.get(key);
     if (existing) return existing;
-    const p = this.#doFetch(url);
+
+    const p = this.#doFetch(key, signal);
     this.#prefetchCache.set(key, p);
     try {
-      const page = await p;
-      this.#cache.set(key, page);
-      return page;
+      const result = await p;
+      if (result.cacheable && !signal?.aborted && !this.#destroyed) {
+        this.#setCache(key, result.page);
+      }
+      return result;
     } finally {
       this.#prefetchCache.delete(key);
     }
   }
 
-  async #doFetch(url: string): Promise<CachedPage> {
-    const res = await this.#fetchImpl(url);
+  async #doFetch(url: string, signal?: AbortSignal): Promise<FetchResult> {
+    const res = await this.#fetchImpl(url, signal ? { signal } : undefined);
     let html: string;
     let finalUrl = url;
+    let is404 = false;
+
     if (!res.ok) {
-      // 404 / error fallback
-      if (res.status === 404) {
-        try {
-          const fb = await this.#fetchImpl("/404.html");
-          if (fb.ok) html = await fb.text();
-          else html = await res.text();
-        } catch {
-          html = await res.text().catch(() => "");
-        }
-      } else {
+      if (res.status !== 404) {
+        throw new Error(`HTTP ${res.status} saat memuat ${url}`);
+      }
+      is404 = true;
+      try {
+        const fb = await this.#fetchImpl("/404.html", signal ? { signal } : undefined);
+        this.#validateResponseUrl(fb.url);
+        html = fb.ok ? await fb.text() : await res.text();
+      } catch (err) {
+        if (isAbortError(err)) throw err;
         html = await res.text().catch(() => "");
       }
     } else {
+      const validatedResUrl = this.#validateResponseUrl(res.url);
+      if (validatedResUrl) finalUrl = validatedResUrl;
       html = await res.text();
     }
+
     const DP = (this.#win as any).DOMParser ?? (globalThis as any).DOMParser;
-    const doc = new DP().parseFromString(html, "text/html");
+    const doc: Document = new DP().parseFromString(html, "text/html");
     const script = doc.querySelector("script#__MAERA_DATA__");
     let ast: maeraAST | null = null;
-    if (script && script.textContent) {
+    if (script && script.textContent && script.textContent.trim()) {
       const text = script.textContent.trim();
+      let parsed: unknown;
       try {
-        ast = normalizeAst(JSON.parse(text));
+        parsed = JSON.parse(text);
       } catch {
-        const m = text.match(/\{[\s\S]*\}/);
-        if (m) {
-          try {
-            ast = normalizeAst(JSON.parse(m[0]));
-          } catch {
-            ast = null;
-          }
-        } else {
-          ast = null;
-        }
+        throw new Error("Data __MAERA_DATA__ tidak valid: gagal parse JSON.");
+      }
+      ast = normalizeAst(parsed);
+      if (!ast) {
+        throw new Error("Data __MAERA_DATA__ tidak valid: struktur AST tidak dikenali.");
       }
     }
     const title = (doc.title && doc.title.trim()) || ast?.app?.title || url;
-    return { url: finalUrl, html, title, ast, doc };
+    return {
+      page: { url: finalUrl, html, title, ast, doc },
+      cacheable: res.ok,
+      is404,
+    };
+  }
+
+  #scrollAfterNavigation(target: URL): void {
+    if (target.hash) {
+      const rawId = target.hash.slice(1);
+      let id = rawId;
+      try { id = decodeURIComponent(rawId); } catch { /* keep raw */ }
+      const el = id ? this.#doc.getElementById(id) : null;
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView();
+        return;
+      }
+    }
+    this.#win.scrollTo?.(0, 0);
   }
 
   async #navigate(url: string, mode: "push" | "replace" | "none"): Promise<void> {
     if (this.#destroyed) return;
-    this.#navigating = true;
+    const token = ++this.#navToken;
+    this.#navController?.abort();
+    const controller = new AbortController();
+    this.#navController = controller;
+
     try {
-      const target = new URL(url, this.#win.location.href);
-      const page = await this.#fetchAndCache(url);
-      // sync sources
-      if (page.ast) {
-        await this.#syncSources(page.ast);
+      const target = this.#validateUrl(url);
+      if (!target) {
+        throw new Error(`URL navigasi tidak diizinkan: ${url}`);
       }
-      // swap
+
+      const { page, is404 } = await this.#fetchAndCache(target.href, controller.signal);
+      if (token !== this.#navToken || this.#destroyed) return;
+
+      this.#syncSources(page.ast ?? { sources: {} });
+      this.#mount?.destroy();
       if (page.ast) {
-        this.#mount?.destroy();
         this.#mount = mount(this.#root, page.ast, {
           store: this.#store,
           manageSources: false,
@@ -258,32 +374,32 @@ export class Router {
           onError: this.#options.onError,
         } as MountOptions);
       } else {
-        // static fallback
-        this.#mount?.destroy();
         this.#mount = null;
-        const srcRoot = page.doc.getElementById("maera-root");
-        const sourceHtml = srcRoot ? srcRoot.innerHTML : (page.doc.body?.innerHTML ?? "");
-        this.#root.innerHTML = sourceHtml;
+        this.#root.innerHTML = extractSafeStaticHtml(page.doc);
       }
+
       this.#doc.title = page.title;
+      const historyUrl = is404 ? target.href : (target.hash ? `${page.url.split("#")[0]}${target.hash}` : page.url);
       if (mode === "push") {
-        this.#win.history.pushState({ maera: true }, "", target.href);
+        this.#win.history.pushState({ maera: true }, "", historyUrl);
+        this.#scrollAfterNavigation(target);
       } else if (mode === "replace") {
-        this.#win.history.replaceState({ maera: true }, "", target.href);
+        this.#win.history.replaceState({ maera: true }, "", historyUrl);
+        this.#scrollAfterNavigation(target);
       }
     } catch (e) {
-      // graceful
-      try {
-        this.#doc.title = this.#doc.title;
-      } catch {
-        // ignore
+      if (token !== this.#navToken || this.#destroyed || controller.signal.aborted || isAbortError(e)) {
+        return;
       }
+      this.#options.onError?.("router", e);
     } finally {
-      this.#navigating = false;
+      if (this.#navController === controller) {
+        this.#navController = null;
+      }
     }
   }
 
-  async #syncSources(ast: maeraAST): Promise<void> {
+  #syncSources(ast: Pick<maeraAST, "sources">): void {
     const newSigs = new Set<string>();
     const toStart: Array<{ sig: string; name: string; def: unknown }> = [];
     const sources = (ast.sources ?? {}) as Record<string, unknown>;
@@ -292,14 +408,12 @@ export class Router {
       newSigs.add(sig);
       if (!this.#runners.has(sig)) toStart.push({ sig, name, def });
     }
-    // stop removed
     for (const [sig, runner] of [...this.#runners.entries()]) {
       if (!newSigs.has(sig)) {
         try { runner.stop(); } catch { /* ignore */ }
         this.#runners.delete(sig);
       }
     }
-    // start new
     for (const item of toStart) {
       const mini = { sources: { [item.name]: item.def } } as unknown as Pick<maeraAST, "sources">;
       const runner = startSources(mini as maeraAST, this.#store, this.#sourceOpts);
@@ -315,14 +429,21 @@ export class Router {
     return this.#navigate(url, "replace");
   }
 
-  prefetch(url: string): Promise<CachedPage> {
-    const target = new URL(url, this.#win.location.href).href;
-    return this.#fetchAndCache(target);
+  async prefetch(url: string): Promise<CachedPage> {
+    const target = this.#validateUrl(url);
+    if (!target) {
+      throw new Error(`URL prefetch tidak diizinkan: ${url}`);
+    }
+    const { page } = await this.#fetchAndCache(target.href);
+    return page;
   }
 
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
+    this.#navToken++;
+    this.#navController?.abort();
+    this.#navController = null;
     this.#doc.removeEventListener("click", this.#clickHandler, true);
     this.#win.removeEventListener("popstate", this.#popHandler);
     try { this.#mount?.destroy(); } catch { /* ignore */ }
@@ -331,6 +452,9 @@ export class Router {
       try { runner.stop(); } catch { /* ignore */ }
     }
     this.#runners.clear();
+    if (this.#ownsStore) {
+      this.#store.clear();
+    }
     this.#cache.clear();
     this.#prefetchCache.clear();
   }
