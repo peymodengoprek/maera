@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { aliasOptions, baseOptionsLike, cliDir, escapeHtml, loadUiCss, page } from './bundler.js';
-import { diagnosticsPlugin, failSafePages, loadCore, warnOutsidePages } from './diagnostics.js';
-import { assetPath, findMaeraOutsidePages, getPagesDir, scanPages, toPosix } from './router.js';
+import { aliasOptions, baseOptionsLike, cliDir, escapeHtml, loadUiCss, page, renderPageHtml } from './bundler.js';
+import { diagnosticsPlugin, failSafePages, inspectHtmlContent, loadCore } from './diagnostics.js';
+import { assetPath, findMaeraOutsidePages, getPagesDir, scanPages } from './router.js';
 
 export function devEntryCode(file: string): string {
   return `
@@ -58,9 +58,7 @@ export async function serveOnFreePort(
 }
 
 export async function runDevSingle(file: string): Promise<void> {
-  const coreSrc = path.resolve(cliDir, '../../core/src/index.ts');
-  const uiSrc = path.resolve(cliDir, '../../ui/src/index.ts');
-  const inMono = fs.existsSync(coreSrc) && fs.existsSync(uiSrc);
+  const aliases = aliasOptions();
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maera-dev-'));
   const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true });
@@ -72,7 +70,7 @@ export async function runDevSingle(file: string): Promise<void> {
     outfile: path.join(tmp, 'app.js'),
     logLevel: 'info',
     plugins: [diagnosticsPlugin(file)],
-    ...(inMono && { alias: { '@maera-js/core': coreSrc, '@maera-js/ui': uiSrc } }),
+    ...(aliases ? { alias: aliases } : {}),
     banner: { js: `new EventSource('/esbuild').addEventListener('change', () => location.reload());` },
   });
   await ctx.watch();
@@ -143,20 +141,15 @@ export async function runDevPages(root: string): Promise<void> {
 
   failSafePages(root);
 
-  const outsideWarnings = warnOutsidePages(root);
-
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'maera-dev-'));
   const genRoot = path.join(tmp, 'public');
   fs.mkdirSync(genRoot, { recursive: true });
 
   const aliases = aliasOptions();
   const bundleCode = await (async () => {
-    const entry = `import { mount } from "@maera-js/ui";
-import { createDiagnosticsView } from "@maera-js/ui";
+    const entry = `import { createDiagnosticsView, mount } from "@maera-js/ui";
 import { createRouter } from "@maera-js/router";
 
-let active;
-let warned = new Set();
 let diagnosticsView = null;
 
 function initializeApp() {
@@ -173,21 +166,12 @@ function initializeApp() {
   }
 
   const dataScript = document.getElementById("__MAERA_DATA__");
-  if (!dataScript) {
-    try { createRouter(rootEl); } catch (e) { console.error(e); }
-    return;
-  }
   let ast = null;
   if (dataScript && dataScript.textContent) {
     try { ast = JSON.parse(dataScript.textContent.trim()); } catch (e) { console.error(e); }
   }
   if (ast) {
     try { mount(rootEl, ast); } catch (e) { console.error(e); }
-  } else {
-    const payload = window.__MAERA_DIAGNOSTICS__;
-    if (payload) {
-      diagnosticsView.update(payload);
-    }
   }
   try { createRouter(rootEl); } catch (e) { console.error(e); }
 }
@@ -222,7 +206,11 @@ window.addEventListener("maera:diagnostics", (event) => {
 
   const sseClients = new Set<http.ServerResponse>();
 
-  async function generate(): Promise<void> {
+  let isGenerating = false;
+  let pending = false;
+  let activeGenerate: Promise<void> | null = null;
+
+  async function runGenerate(): Promise<void> {
     fs.rmSync(genRoot, { recursive: true, force: true });
     fs.mkdirSync(genRoot, { recursive: true });
     const srcDir = path.join(genRoot, 'src');
@@ -234,11 +222,11 @@ window.addEventListener("maera:diagnostics", (event) => {
     const { compile } = await loadCore();
     const allDiagnostics: Array<Record<string, unknown>> = [];
 
-    for (const w of outsideWarnings) {
+    for (const f of findMaeraOutsidePages(root)) {
       allDiagnostics.push({
-        severity: w.severity,
-        code: w.code,
-        message: w.message,
+        severity: 'warning',
+        code: 'MAERA_OUTSIDE_PAGES',
+        message: `file .maera di luar pages/ diabaikan: ${f}`,
         location: '',
         path: '',
       });
@@ -276,18 +264,14 @@ window.addEventListener("maera:diagnostics", (event) => {
 
     for (const p of scan.html) {
       const content = fs.readFileSync(p.absPath, 'utf8');
-      const lines = content.split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i]!;
-        if (/https?:\/\//i.test(line)) {
-          allDiagnostics.push({
-            severity: 'warning',
-            code: 'CDN_EXTERNAL_DEPENDENCY',
-            message: 'Dependensi CDN eksternal (https://) terdeteksi.',
-            location: `baris ${i + 1}`,
-            path: `pages/${p.relPath}`,
-          });
-        }
+      for (const issue of inspectHtmlContent(content)) {
+        allDiagnostics.push({
+          severity: issue.severity,
+          code: issue.code,
+          message: issue.message,
+          location: issue.line != null ? `baris ${issue.line}` : undefined,
+          path: `pages/${p.relPath}`,
+        });
       }
     }
 
@@ -316,21 +300,13 @@ window.addEventListener("maera:diagnostics", (event) => {
           diagnostics,
         };
         const errText = result.errors.map((e) => `baris ${e.line ?? '?'} [${e.code}] ${e.message}`).join('\n');
-        const html = `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Error - Maera</title>
-<link rel="stylesheet" href="${assetPath(depth, 'maera.css')}">
-</head>
-<body>
-<div id="maera-root"><pre style="color:#b00020;white-space:pre-wrap;padding:16px">${escapeHtml(errText)}</pre></div>
-<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script>
-<script src="${assetPath(depth, 'maera.js')}" defer></script>
-${sseClientSnippet}
-</body>
-</html>`;
+        const html = renderPageHtml({
+          title: 'Error - Maera',
+          cssPath: assetPath(depth, 'maera.css'),
+          jsPath: assetPath(depth, 'maera.js'),
+          bodyHtml: `<pre style="color:#b00020;white-space:pre-wrap;padding:16px">${escapeHtml(errText)}</pre>`,
+          extraBody: `<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script>${sseClientSnippet}`,
+        });
         fs.writeFileSync(outPath, html);
         continue;
       }
@@ -344,22 +320,13 @@ ${sseClientSnippet}
         },
         diagnostics,
       };
-      const html = `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(result.ast.app.title)}</title>
-<link rel="stylesheet" href="${assetPath(depth, 'maera.css')}">
-</head>
-<body>
-<div id="maera-root"></div>
-<script id="__MAERA_DATA__" type="application/json">${JSON.stringify(result.ast)}</script>
-<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script>
-<script src="${assetPath(depth, 'maera.js')}" defer></script>
-${sseClientSnippet}
-</body>
-</html>`;
+      const html = renderPageHtml({
+        title: result.ast.app.title,
+        cssPath: assetPath(depth, 'maera.css'),
+        jsPath: assetPath(depth, 'maera.js'),
+        ast: result.ast,
+        extraBody: `<script>window.__MAERA_DIAGNOSTICS__ = ${JSON.stringify(diagPayload)};</script>${sseClientSnippet}`,
+      });
       fs.writeFileSync(outPath, html);
     }
 
@@ -389,9 +356,30 @@ ${sseClientSnippet}
     if (!fs.existsSync(notFound)) {
       fs.writeFileSync(
         notFound,
-        `<!doctype html><html><head><meta charset="utf-8"><title>404</title><link rel="stylesheet" href="./src/maera.css"></head><body><div id="maera-root"><div class="maera"><h1>404</h1><p>Halaman tidak ditemukan.</p><a href="/">Kembali</a></div></div><script src="./src/maera.js" defer></script></body></html>`,
+        `<!doctype html><html><head><meta charset="utf-8"><title>404</title><link rel="stylesheet" href="/src/maera.css"></head><body><div id="maera-root"><div class="maera"><h1>404</h1><p>Halaman tidak ditemukan.</p><a href="/">Kembali</a></div></div><script src="/src/maera.js" defer></script></body></html>`,
       );
     }
+  }
+
+  async function generate(): Promise<void> {
+    if (isGenerating) {
+      pending = true;
+      await activeGenerate;
+      return;
+    }
+    isGenerating = true;
+    activeGenerate = (async () => {
+      try {
+        do {
+          pending = false;
+          await runGenerate();
+        } while (pending);
+      } finally {
+        isGenerating = false;
+        activeGenerate = null;
+      }
+    })();
+    await activeGenerate;
   }
 
   await generate();
@@ -421,16 +409,9 @@ ${sseClientSnippet}
 
   const server = http.createServer((req, res) => {
     const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0] ?? '/');
-    if (urlPath === '/__maera_reload') {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
-      res.write('retry: 500\n\n');
-      sseClients.add(res);
-      req.on('close', () => sseClients.delete(res));
-      return;
-    }
-
     if (urlPath === '/__maera_events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      res.write('retry: 500\n\n');
       sseClients.add(res);
       req.on('close', () => sseClients.delete(res));
       return;

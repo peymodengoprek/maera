@@ -95,9 +95,39 @@ ${script}
 `;
 }
 
+export interface PageHtmlOptions {
+  title: string;
+  cssPath: string;
+  jsPath: string;
+  bodyHtml?: string;
+  ast?: unknown;
+  extraBody?: string;
+}
+
+export function renderPageHtml(opts: PageHtmlOptions): string {
+  const bodyInner = opts.bodyHtml ?? '';
+  const dataTag =
+    opts.ast !== undefined
+      ? `\n<script id="__MAERA_DATA__" type="application/json">${JSON.stringify(opts.ast)}</script>`
+      : '';
+  const extra = opts.extraBody ? `\n${opts.extraBody}` : '';
+  return `<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(opts.title)}</title>
+<link rel="stylesheet" href="${opts.cssPath}">
+</head>
+<body>
+<div id="maera-root">${bodyInner}</div>${dataTag}${extra}
+<script src="${opts.jsPath}" defer></script>
+</body>
+</html>
+`;
+}
+
 export async function generateBundle(root: string, outJsPath: string): Promise<void> {
-  const css = await loadUiCss();
-  void css;
   const bootstrap = `
 
 function boot() {
@@ -181,21 +211,12 @@ export async function runBuildPages(root: string): Promise<void> {
     const depth = c.page.depth;
     const cssPath = assetPath(depth, 'maera.css');
     const jsPath = assetPath(depth, 'maera.js');
-    const html = `<!doctype html>
-<html lang="id">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escapeHtml(c.title)}</title>
-<link rel="stylesheet" href="${cssPath}">
-</head>
-<body>
-<div id="maera-root"></div>
-<script id="__MAERA_DATA__" type="application/json">${JSON.stringify(c.ast)}</script>
-<script src="${jsPath}" defer></script>
-</body>
-</html>
-`;
+    const html = renderPageHtml({
+      title: c.title,
+      cssPath,
+      jsPath,
+      ast: c.ast,
+    });
     fs.writeFileSync(outPath, html);
   }
 

@@ -61,7 +61,7 @@ export async function runAdd404(args: string[], usage: string): Promise<void> {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>404 - Halaman Tidak Ditemukan</title>
-<link rel="stylesheet" href="./src/maera.css">
+<link rel="stylesheet" href="/src/maera.css">
 <style>
   body { margin: 0; }
   .maera-404 { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; text-align: center; gap: 12px; }
@@ -79,6 +79,7 @@ export async function runAdd404(args: string[], usage: string): Promise<void> {
     <a href="/">Kembali ke beranda</a>
   </div>
 </div>
+<script src="/src/maera.js" defer></script>
 </body>
 </html>
 `;

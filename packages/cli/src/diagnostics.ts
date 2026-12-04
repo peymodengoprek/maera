@@ -7,7 +7,6 @@ import {
   findMaeraOutsidePages,
   getPagesDir,
   scanPages,
-  toPosix,
   type ScanPagesResult,
 } from './router.js';
 
@@ -115,6 +114,28 @@ export interface HtmlInspectionIssue {
   line: number | null;
 }
 
+function extractScriptSegments(line: string, inScript: boolean): { segments: string[]; inScript: boolean } {
+  const segments: string[] = [];
+  let cursor = 0;
+  let active = inScript;
+  const tagRe = /<\/?script\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(line)) !== null) {
+    const isClose = match[0].startsWith('</');
+    if (active && isClose) {
+      segments.push(line.slice(cursor, match.index));
+      active = false;
+    } else if (!active && !isClose) {
+      active = true;
+    }
+    cursor = match.index + match[0].length;
+  }
+  if (active) {
+    segments.push(line.slice(cursor));
+  }
+  return { segments, inScript: active };
+}
+
 export function inspectHtmlContent(content: string): HtmlInspectionIssue[] {
   const issues: HtmlInspectionIssue[] = [];
   const lines = content.split(/\r?\n/);
@@ -123,13 +144,15 @@ export function inspectHtmlContent(content: string): HtmlInspectionIssue[] {
     const v = value.trim();
     if (!v || v.startsWith('#') || v.startsWith('mailto:') || v.startsWith('data:') || v.startsWith('javascript:')) return true;
     if (/^https?:\/\//i.test(v)) return true; // handled as CDN warning separately
-    const normalized = v.replace(/^\.\//, '').replace(/^\//, '');
+    const clean = v.split(/[?#]/)[0] ?? '';
+    const normalized = clean.replace(/^\.\//, '').replace(/^\//, '');
     if (normalized === 'src/maera.css' || normalized === 'src/maera.js') return true;
     if (normalized.endsWith('src/maera.css') || normalized.endsWith('src/maera.js')) return true;
-    if (!/\.[a-z0-9]+$/i.test(v) || /\.html?$/i.test(v)) return true;
+    if (!/\.[a-z0-9]+$/i.test(clean) || /\.html?$/i.test(clean)) return true;
     return false;
   };
 
+  let inScript = false;
   lines.forEach((line, idx) => {
     const lineNo = idx + 1;
 
@@ -140,12 +163,17 @@ export function inspectHtmlContent(content: string): HtmlInspectionIssue[] {
       issues.push({ severity: 'error', code: 'SERVER_TEMPLATE_TAG', message: 'Tag template server ({{...}}) terdeteksi.', line: lineNo });
     }
 
-    const importMatches = line.matchAll(/import\s+(?:[^'"]*?\s+from\s+)?['"][^'"]+['"]/g);
-    for (const _m of importMatches) {
-      issues.push({ severity: 'error', code: 'JS_MODULE_IMPORT', message: 'Import modul JS mentah terdeteksi.', line: lineNo });
-    }
-    if (/import\s*\(/.test(line)) {
-      issues.push({ severity: 'error', code: 'JS_MODULE_IMPORT', message: 'Import dinamis modul JS terdeteksi.', line: lineNo });
+    const scriptState = extractScriptSegments(line, inScript);
+    inScript = scriptState.inScript;
+    const scriptText = scriptState.segments.join('\n');
+    if (scriptText) {
+      const importMatches = scriptText.matchAll(/import\s+(?:[^'"]*?\s+from\s+)?['"][^'"]+['"]/g);
+      for (const _m of importMatches) {
+        issues.push({ severity: 'error', code: 'JS_MODULE_IMPORT', message: 'Import modul JS mentah terdeteksi.', line: lineNo });
+      }
+      if (/import\s*\(/.test(scriptText)) {
+        issues.push({ severity: 'error', code: 'JS_MODULE_IMPORT', message: 'Import dinamis modul JS terdeteksi.', line: lineNo });
+      }
     }
 
     if (/https?:\/\//i.test(line)) {
@@ -203,15 +231,9 @@ export type FailSafeResult = { mode: 'file'; file: string } | { mode: 'pages' };
 
 export function warnOutsidePages(root: string): Array<{ severity: string; code: string; message: string }> {
   const outside = findMaeraOutsidePages(root);
-  const globalStore = globalThis as { __maeraOutsideWarned?: Set<string> };
-  if (!globalStore.__maeraOutsideWarned) globalStore.__maeraOutsideWarned = new Set();
-  const warnedSet = globalStore.__maeraOutsideWarned;
   const warnings: Array<{ severity: string; code: string; message: string }> = [];
 
   for (const f of outside) {
-    const key = `${root}:${toPosix(f)}`;
-    if (warnedSet.has(key)) continue;
-    warnedSet.add(key);
     warnings.push({
       severity: 'warning',
       code: 'MAERA_OUTSIDE_PAGES',

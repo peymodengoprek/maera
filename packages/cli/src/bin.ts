@@ -7,8 +7,6 @@ import { runDevPages, runDevSingle } from './dev-server.js';
 import { die, failSafePages, loadCore } from './diagnostics.js';
 import { runAdd404, runInit } from './scaffold.js';
 
-export { generateBundle } from './bundler.js';
-
 const USAGE = `Pemakaian:
   maera dev [file.maera]                    Dev server dengan live reload (default)
   maera build [file.maera] [-o out.html]    Hasilkan output modular di public/ (default)

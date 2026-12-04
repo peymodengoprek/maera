@@ -43,7 +43,7 @@ test("@maera-js/* setiap paket mengexport ./package.json", () => {
 });
 
 test("simulasi proyek eksternal build sukses dengan @maera-js/* dari node_modules", async () => {
-  const { generateBundle } = await import("../src/bin.ts");
+  const { generateBundle } = await import("../src/bundler.js");
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "maera-external-"));
 
   try {

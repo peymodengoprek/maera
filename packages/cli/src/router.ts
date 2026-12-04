@@ -11,8 +11,6 @@ export const CODE_EXTENSIONS = new Set([
   ".vue",
 ]);
 
-export const PAGE_CODE_EXTENSIONS = new Set([".jsx", ".tsx", ".ts", ".vue", ".css", ".js"]);
-
 export interface PageEntry {
   absPath: string;
   relPath: string;
@@ -141,7 +139,7 @@ export function findMaeraOutsidePages(root: string): string[] {
         const nextPrefix = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
         walk(path.join(dir, entry.name), nextPrefix);
       } else if (entry.isFile() && path.extname(entry.name).toLowerCase() === ".maera") {
-        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        const rel = toPosix(relPrefix ? `${relPrefix}/${entry.name}` : entry.name);
         found.push(rel);
       }
     }
