@@ -37,7 +37,6 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
   display:flex;
   flex-direction:column;
   min-width:0;
-  grid-column:span var(--m-cols, var(--m-span, 3));
   grid-row:span var(--m-rows, 1);
   background:var(--m-surface);
   border:1px solid var(--m-border);
@@ -177,12 +176,6 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
   .maera-card[data-cols="7"],.maera-card[data-cols="8"],.maera-card[data-cols="9"],
   .maera-card[data-cols="10"],.maera-card[data-cols="11"],.maera-card[data-cols="12"]{
     grid-column:span 12 !important;
-  }
-}
-@container (min-width: 960px){
-  .maera-widget, .maera-card{
-    grid-column:span var(--m-cols, var(--m-span, 3));
-    grid-row:span var(--m-rows, 1);
   }
 }
 .maera-diagnostics-overlay{

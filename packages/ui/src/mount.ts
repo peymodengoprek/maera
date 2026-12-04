@@ -74,7 +74,6 @@ export function mount(a: maeraAST | HTMLElement, b: HTMLElement | maeraAST, opts
     card.dataset["rows"] = String(rows);
     card.style.setProperty("--m-cols", String(cols));
     card.style.setProperty("--m-rows", String(rows));
-    card.style.setProperty("--m-span", String(cols));
     card.style.gridColumn = `span ${cols}`;
     card.style.gridRow = `span ${rows}`;
     if (node.title) card.append(el(doc, "h2", "maera-widget-title", node.title));

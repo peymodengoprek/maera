@@ -24,10 +24,6 @@ export function ratio(v: unknown, min: number, max: number): number {
 const TRUE_WORDS = new Set(["true", "on", "1", "yes"]);
 const FALSE_WORDS = new Set(["false", "off", "0", "no", ""]);
 
-/**
- * Ubah nilai apa pun menjadi hidup/mati. `null` berarti tidak diketahui.
- * Angka: `>= threshold` jika threshold diberikan, jika tidak `!== 0`.
- */
 /** Ubah nilai apa pun menjadi hidup/mati (angka: `!== 0`). `null` berarti tidak diketahui. */
 export function toBool(v: unknown): boolean | null {
   if (typeof v === "boolean") return v;

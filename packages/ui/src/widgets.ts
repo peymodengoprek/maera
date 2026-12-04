@@ -48,6 +48,28 @@ function applyOutcome(ctx: WidgetContext, out: Outcome | undefined, caption?: HT
 
 const num = (v: unknown, fallback: number): number => (typeof v === "number" ? v : fallback);
 
+/** Membuat fungsi feedback kontrol yang menyatukan status pending, error, dan dataset.write */
+function createControlFeedback(card: HTMLElement, wrap: HTMLElement, status: HTMLElement) {
+  return (pending: boolean, error: string) => {
+    if (pending) {
+      wrap.dataset["pending"] = "true";
+      card.dataset["write"] = "pending";
+      status.dataset["kind"] = "pending";
+      status.textContent = "Menunggu konfirmasi…";
+    } else if (error) {
+      delete wrap.dataset["pending"];
+      card.dataset["write"] = "error";
+      status.dataset["kind"] = "error";
+      status.textContent = error;
+    } else {
+      delete wrap.dataset["pending"];
+      delete card.dataset["write"];
+      delete status.dataset["kind"];
+      status.textContent = "";
+    }
+  };
+}
+
 /** Pesan error tulis yang ramah untuk ditampilkan di widget kontrol. */
 function writeErrorMessage(error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error);
@@ -315,21 +337,13 @@ registerWidget("slider", (ctx) => {
     valueLabel.textContent = displayValue === null ? EMPTY : formatValue(displayValue);
     input.disabled = pending;
 
+    const updateFeedback = createControlFeedback(ctx.card, wrap, status);
     if (pending) {
-      wrap.dataset["pending"] = "true";
-      ctx.card.dataset["write"] = "pending";
-      status.dataset["kind"] = "pending";
-      status.textContent = "Menunggu konfirmasi…";
+      updateFeedback(true, "");
     } else if (error) {
-      delete wrap.dataset["pending"];
-      ctx.card.dataset["write"] = "error";
-      status.dataset["kind"] = "error";
-      status.textContent = error;
+      updateFeedback(false, error);
     } else {
-      delete wrap.dataset["pending"];
-      delete ctx.card.dataset["write"];
-      delete status.dataset["kind"];
-      status.textContent = "";
+      updateFeedback(false, "");
     }
   };
 
