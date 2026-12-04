@@ -52,6 +52,43 @@ test("state: hasil yang tidak ditulis -> undefined; bukan angka -> undefined", (
   assert.equal(evaluate(c, NaN), undefined);
 });
 
+test("nilai tepi: -0, string kosong, Infinity, dan NaN", () => {
+  const negZero: Conditional = {
+    kind: "steps",
+    steps: [{ at: -0, outcome: { text: "Nol" } }],
+  };
+  assert.equal(evaluate(negZero, 0)?.text, "Nol");
+  assert.equal(evaluate(negZero, -0)?.text, "Nol");
+
+  const empty: Conditional = {
+    kind: "state",
+    threshold: "",
+    equal: { text: "Kosong" },
+  };
+  assert.equal(evaluate(empty, "")?.text, "Kosong");
+  assert.equal(evaluate(empty, "x"), undefined);
+
+  const numeric: Conditional = {
+    kind: "state",
+    threshold: 0,
+    above: { text: "Atas" },
+    below: { text: "Bawah" },
+  };
+  assert.equal(evaluate(numeric, Infinity), undefined);
+  assert.equal(evaluate(numeric, -Infinity), undefined);
+  assert.equal(evaluate(numeric, NaN), undefined);
+
+  const fallback: Conditional = {
+    kind: "steps",
+    steps: [
+      { at: 10, outcome: { text: "Sepuluh" } },
+      { at: null, outcome: { text: "Cadangan" } },
+    ],
+  };
+  assert.equal(evaluate(fallback, -1)?.text, "Cadangan");
+  assert.equal(evaluate(fallback, 10)?.text, "Sepuluh");
+});
+
 test("integrasi: compile lalu evaluate", () => {
   const r = compile(
     "app:\n  title: T\nsources:\n  b:\n    type: mock\nwidgets:\n  - type: gauge\n    bind: b.value\n    steps:\n      - at: 50\n        text: Cukup\n      - at: 0\n        text: Rendah\n        status: danger\n",

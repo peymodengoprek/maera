@@ -160,7 +160,9 @@ export interface Diagnostic {
   severity: Severity;
   /** Tahap pipeline yang menghasilkan diagnostik */
   group?: string;
+  /** @deprecated Alias dari `group`; dipertahankan demi kompatibilitas. */
   stage?: string;
+  /** @deprecated Alias dari `group`; dipertahankan demi kompatibilitas. */
   category?: string;
   /** Saran kunci/nilai terdekat (typo suggestion) */
   suggestion?: string;
@@ -180,11 +182,15 @@ export type CompileResult =
       warnings: Diagnostic[];
       infos: Diagnostic[];
       suppressed: Diagnostic[];
+      /** @deprecated Turunan dari `diagnostics` + `suppressed`; dipertahankan demi kompatibilitas. */
       allDiagnostics?: Diagnostic[];
       summary: DiagnosticSummary;
+      /** @deprecated Turunan dari hasil validasi source; dipertahankan demi kompatibilitas. */
       sourceRegistry: Record<string, "valid" | "invalid">;
+      /** @deprecated Turunan dari hasil validasi source; dipertahankan demi kompatibilitas. */
       invalidSources: string[];
       groups: Record<string, Diagnostic[]>;
+      /** @deprecated Alias dari `groups`; dipertahankan demi kompatibilitas. */
       grouped?: Record<string, Diagnostic[]>;
     }
   | {
@@ -195,11 +201,15 @@ export type CompileResult =
       warnings: Diagnostic[];
       infos: Diagnostic[];
       suppressed: Diagnostic[];
+      /** @deprecated Turunan dari `diagnostics` + `suppressed`; dipertahankan demi kompatibilitas. */
       allDiagnostics?: Diagnostic[];
       summary: DiagnosticSummary;
+      /** @deprecated Turunan dari hasil validasi source; dipertahankan demi kompatibilitas. */
       sourceRegistry: Record<string, "valid" | "invalid">;
+      /** @deprecated Turunan dari hasil validasi source; dipertahankan demi kompatibilitas. */
       invalidSources: string[];
       groups: Record<string, Diagnostic[]>;
+      /** @deprecated Alias dari `groups`; dipertahankan demi kompatibilitas. */
       grouped?: Record<string, Diagnostic[]>;
     };
 

@@ -1,7 +1,6 @@
 export {
   BINDING_PATTERN,
   compile,
-  CONDITIONAL_WIDGETS,
   MAX_YAML_CHARS,
   parseBinding,
   SOURCE_SPECS,

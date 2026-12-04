@@ -72,8 +72,10 @@ export interface SourceSpec {
   required: readonly string[];
 }
 
-const PATTERN_HTTP = "^https?:\\/\\/";
-const PATTERN_WS = "^wss?:\\/\\/";
+const PATTERN_HTTP = "^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/";
+const PATTERN_WS = "^[Ww][Ss][Ss]?:\\/\\/";
+const PATTERN_WRITE_METHOD =
+  "^[Pp][Oo][Ss][Tt]$|^[Pp][Uu][Tt]$|^[Pp][Aa][Tt][Cc][Hh]$";
 
 /** Batas ukuran input index.maera (1 MB) agar parser tidak kehabisan memori. */
 export const MAX_YAML_CHARS = 1_048_576;
@@ -146,7 +148,7 @@ export const SOURCE_SPECS: Record<SourceType, SourceSpec> = {
       },
       write_method: {
         type: "string",
-        enum: ["POST", "PUT", "PATCH"],
+        pattern: PATTERN_WRITE_METHOD,
         description: "Metode HTTP untuk operasi tulis (default POST).",
       },
     },
@@ -223,8 +225,6 @@ export const SOURCE_SPECS: Record<SourceType, SourceSpec> = {
 const sourceKeys = (type: SourceType): Set<string> =>
   new Set(Object.keys(SOURCE_SPECS[type].fields));
 
-export const CONDITIONAL_WIDGETS = new Set<string>(WIDGET_TYPES);
-const CONDITIONAL_KEYS = new Set(["state", "steps"]);
 const APP_KEYS = new Set(["title", "theme"]);
 const SOURCE_MOCK_KEYS = sourceKeys("mock");
 const SOURCE_REST_KEYS = sourceKeys("rest");
@@ -262,8 +262,26 @@ export function parseBinding(ref: string): Binding | null {
   return { s, p };
 }
 
-/** Perkirakan kolom 1-based dari segmen jalur terakhir yang muncul di baris. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Perkirakan kolom 1-based dari segmen jalur terakhir yang muncul di baris.
+ * Kecocokan token kunci YAML (`kunci:`) diprioritaskan agar substring di
+ * dalam nilai atau komentar tidak salah dianggap posisi diagnostik.
+ */
 function findColumn(lineText: string, path: PathSeg[]): number | null {
+  for (let i = path.length - 1; i >= 0; i--) {
+    const seg = path[i];
+    if (typeof seg !== "string" || seg === "") continue;
+    const keyRe = new RegExp(`(?:^|[\\s-])["']?${escapeRegExp(seg)}["']?\\s*:`);
+    const match = keyRe.exec(lineText);
+    if (match) {
+      const inner = match[0].indexOf(seg);
+      return match.index + (inner >= 0 ? inner : 0) + 1;
+    }
+  }
   for (let i = path.length - 1; i >= 0; i--) {
     const seg = path[i];
     if (typeof seg !== "string" || seg === "") continue;
@@ -321,11 +339,13 @@ function nearestSuggestion(value: string, options: readonly string[]): string | 
 
 function withSuggestion(message: string, suggestion?: string): string {
   if (!suggestion) return message;
-  return `${message} Saran: '${suggestion}'. Mungkin maksud Anda '${suggestion}'.`;
+  return `${message} Mungkin maksud Anda '${suggestion}'.`;
 }
 
-let currentGroup = "schema";
-let currentStage = "schema";
+/** State diagnostik yang hidup hanya selama satu pemanggilan `compile()`. */
+interface CompileContext {
+  group: string;
+}
 
 function makeFailure(
   code: CompileErrorCode,
@@ -376,8 +396,7 @@ export function compile(source: string): CompileResult {
 }
 
 function compileImpl(source: string): CompileResult {
-  currentGroup = "schema";
-  currentStage = "schema";
+  const ctx: CompileContext = { group: "schema" };
   if (source.length > MAX_YAML_CHARS) {
     return makeFailure(
       "OUT_OF_RANGE",
@@ -399,7 +418,7 @@ function compileImpl(source: string): CompileResult {
     message: string,
     severity: "error" | "warning" | "info" = "error",
     suggestion?: string,
-    group: string = currentGroup,
+    group: string = ctx.group,
     suppressedFlag = false,
   ) => {
     const line = lookupLine(lineIndex, path);
@@ -427,7 +446,7 @@ function compileImpl(source: string): CompileResult {
   };
 
   const err = (code: CompileErrorCode, path: PathSeg[], message: string, suggestion?: string) => {
-    diag(code, path, message, "error", suggestion, currentGroup, false);
+    diag(code, path, message, "error", suggestion, ctx.group, false);
   };
 
   // ── Tahap 1: Parse ──────────────────────────────────────────────
@@ -504,10 +523,10 @@ function compileImpl(source: string): CompileResult {
   }
 
   // ── Tahap 2: Validasi ───────────────────────────────────────────
-  currentGroup = "schema";
+  ctx.group = "schema";
   const app = validateApp(doc["app"], err);
 
-  currentGroup = "source";
+  ctx.group = "source";
   const srcResult = validateSources(doc["sources"], err, lineIndex);
   const sources = srcResult.sources;
   const invalidSources = srcResult.invalid;
@@ -518,11 +537,11 @@ function compileImpl(source: string): CompileResult {
     }
   }
 
-  currentGroup = "widget";
-  const widgets = validateWidgets(doc["widgets"], err, lineIndex);
+  ctx.group = "widget";
+  const widgets = validateWidgets(doc["widgets"], err, lineIndex, ctx);
 
   // ── Tahap 3: Resolve binding ────────────────────────────────────
-  currentGroup = "binding";
+  ctx.group = "binding";
   const declaredSourceNames = isObj(doc["sources"]) ? Object.keys(doc["sources"] as Obj) : [];
   for (const w of widgets) {
     if (!w.bind) continue;
@@ -972,6 +991,7 @@ function validateWidgets(
   raw: unknown,
   err: ErrFn,
   li: Map<string, number>,
+  ctx: CompileContext,
 ): WidgetNode[] {
   const out: WidgetNode[] = [];
   if (raw === undefined) {
@@ -1026,7 +1046,7 @@ function validateWidgets(
       ok = false;
     }
 
-    currentGroup = "layout";
+    ctx.group = "layout";
     const cols = w["cols"] ?? spec.cols ?? 3;
     if (!isNum(cols) || !Number.isInteger(cols) || cols < 1 || cols > 12) {
       err(
@@ -1047,7 +1067,7 @@ function validateWidgets(
       ok = false;
     }
 
-    currentGroup = "widget";
+    ctx.group = "widget";
     let bind: Binding | undefined;
     const bindRaw = w["bind"];
     if (bindRaw === undefined) {
@@ -1170,7 +1190,7 @@ function parseOutcome(
   err: ErrFn,
 ): Outcome | null {
   if (typeof raw === "string") {
-    if (raw.trim() === "") {
+    if (raw === "") {
       err("INVALID_TYPE", path, "Teks tidak boleh kosong.");
       return null;
     }
@@ -1193,6 +1213,9 @@ function parseOutcome(
       [...path, "text"],
       "'text' harus berupa teks (beri tanda kutip jika berupa angka).",
     );
+    ok = false;
+  } else if (typeof text === "string" && text === "") {
+    err("INVALID_TYPE", [...path, "text"], "Teks tidak boleh kosong.");
     ok = false;
   }
   if (

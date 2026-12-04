@@ -88,7 +88,7 @@
               "url": {
                 "type": "string",
                 "description": "URL endpoint data (http:// atau https://).",
-                "pattern": "^https?:\\/\\/"
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/"
               },
               "interval": {
                 "type": "number",
@@ -110,16 +110,12 @@
               "write_url": {
                 "type": "string",
                 "description": "URL tujuan operasi tulis (default memakai url).",
-                "pattern": "^https?:\\/\\/"
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?:\\/\\/"
               },
               "write_method": {
                 "type": "string",
-                "enum": [
-                  "POST",
-                  "PUT",
-                  "PATCH"
-                ],
-                "description": "Metode HTTP untuk operasi tulis (default POST)."
+                "description": "Metode HTTP untuk operasi tulis (default POST).",
+                "pattern": "^[Pp][Oo][Ss][Tt]$|^[Pp][Uu][Tt]$|^[Pp][Aa][Tt][Cc][Hh]$"
               }
             }
           },
@@ -140,7 +136,7 @@
               "url": {
                 "type": "string",
                 "description": "URL WebSocket (ws:// atau wss://).",
-                "pattern": "^wss?:\\/\\/"
+                "pattern": "^[Ww][Ss][Ss]?:\\/\\/"
               },
               "path": {
                 "type": "string",
@@ -178,7 +174,7 @@
               "url": {
                 "type": "string",
                 "description": "URL broker MQTT over WebSocket (ws:// atau wss://).",
-                "pattern": "^wss?:\\/\\/"
+                "pattern": "^[Ww][Ss][Ss]?:\\/\\/"
               },
               "topic": {
                 "type": "string",
@@ -416,7 +412,40 @@
                       }
                     ]
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "threshold": {
+                          "type": [
+                            "string",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "threshold"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "above"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "below"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
               },
               "steps": {
                 "type": "array",
@@ -679,7 +708,40 @@
                       }
                     ]
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "threshold": {
+                          "type": [
+                            "string",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "threshold"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "above"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "below"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
               },
               "steps": {
                 "type": "array",
@@ -946,7 +1008,40 @@
                       }
                     ]
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "threshold": {
+                          "type": [
+                            "string",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "threshold"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "above"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "below"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
               },
               "steps": {
                 "type": "array",
@@ -1205,7 +1300,40 @@
                       }
                     ]
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "threshold": {
+                          "type": [
+                            "string",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "threshold"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "above"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "below"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
               },
               "steps": {
                 "type": "array",
@@ -1459,7 +1587,40 @@
                       }
                     ]
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "threshold": {
+                          "type": [
+                            "string",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "threshold"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "above"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "below"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
               },
               "steps": {
                 "type": "array",
@@ -1726,7 +1887,40 @@
                       }
                     ]
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "threshold": {
+                          "type": [
+                            "string",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "threshold"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "above"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "below"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
               },
               "steps": {
                 "type": "array",
@@ -1990,7 +2184,40 @@
                       }
                     ]
                   }
-                }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "threshold": {
+                          "type": [
+                            "string",
+                            "boolean"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "threshold"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "above"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "below"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
               },
               "steps": {
                 "type": "array",

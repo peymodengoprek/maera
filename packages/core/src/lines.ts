@@ -18,6 +18,12 @@ interface Frame {
 
 const KEY_RE = /^(?:"([^"]*)"|'([^']*)'|([^\s"'#:\-?][^:]*?|-[^\s:][^:]*?))\s*:(?:\s|$)/;
 
+/**
+ * Header *block scalar*: `|` atau `>` dengan indikator chomping/indentasi
+ * opsional (`|-`, `|+`, `|2`, `>-`, ...), boleh diikuti komentar inline.
+ */
+const BLOCK_SCALAR_RE = /(?:^|[\s:\-])[|>][+-]?[1-9]?[+-]?\s*(?:#.*)?$/;
+
 export function pathKey(path: PathSeg[]): string {
   return path.join("\u0000");
 }
@@ -44,9 +50,22 @@ export function buildLineIndex(text: string): Map<string, number> {
     if (rest === "") pending = path;
   };
 
+  let blockScalarIndent: number | null = null;
+
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]!;
     const trimmed = raw.trim();
+
+    // Lewati seluruh isi block scalar agar teks multi-baris tidak membentuk
+    // frame bayangan. Blok berakhir saat ada baris non-kosong yang indentasinya
+    // tidak lebih dalam dari header.
+    if (blockScalarIndent !== null) {
+      if (trimmed === "") continue;
+      const blockIndent = raw.length - raw.trimStart().length;
+      if (blockIndent > blockScalarIndent) continue;
+      blockScalarIndent = null;
+    }
+
     if (trimmed === "" || trimmed.startsWith("#") || trimmed === "---") continue;
 
     const lineNo = i + 1;
@@ -78,6 +97,10 @@ export function buildLineIndex(text: string): Map<string, number> {
     }
 
     if (content !== "" && KEY_RE.test(content)) handleKey(content, indent, lineNo);
+
+    if (BLOCK_SCALAR_RE.test(raw.trimEnd())) {
+      blockScalarIndent = raw.length - raw.trimStart().length;
+    }
   }
   return index;
 }

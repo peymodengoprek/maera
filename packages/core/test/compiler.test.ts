@@ -97,6 +97,40 @@ test("sequence sejajar dengan induk (tanpa indentasi) tetap terlacak", () => {
   assert.equal(r.errors[0]!.line, 7);
 });
 
+test("block scalar literal '|' tidak membentuk frame bayangan", () => {
+  const src = base(
+    "  - type: text\n" +
+      "    content: |\n" +
+      "      title: palsu\n" +
+      "      - type: stat\n" +
+      "  - type: banana\n" +
+      "    bind: temp.value\n",
+  );
+  const r = compile(src);
+  assert.equal(r.ok, false);
+  const e = r.errors.find((x) => x.code === "UNKNOWN_WIDGET")!;
+  assert.equal(e.path, "widgets[1].type");
+  assert.equal(e.line, 11);
+  assert.match(src.split("\n")[e.line! - 1]!, /type: banana/);
+});
+
+test("block scalar folded '>' dengan komentar inline dan CRLF tetap akurat", () => {
+  const src = base(
+    "  - type: text\r\n" +
+      "    content: >- # catatan\n" +
+      "      title: palsu\n" +
+      "      - type: stat\n" +
+      "  - type: banana\r\n" +
+      "    bind: temp.value\n",
+  ).replace(/\n/g, "\r\n").replace(/\r\r/g, "\r");
+  const r = compile(src);
+  assert.equal(r.ok, false);
+  const e = r.errors.find((x) => x.code === "UNKNOWN_WIDGET")!;
+  assert.equal(e.path, "widgets[1].type");
+  assert.equal(e.line, 11);
+  assert.match(src.split(/\r?\n/)[e.line! - 1]!, /type: banana/);
+});
+
 // ── state: / steps: ───────────────────────────────────────────────
 
 const withWidget = (w: string) => base(w);
@@ -153,11 +187,64 @@ test("state: threshold wajib, kunci salah ketik ditolak, minimal satu hasil", ()
   assert.equal(r3.errors[0]!.code, "MISSING_FIELD");
 });
 
-test("state dan steps tidak boleh bersamaan; widget lain menolaknya", () => {
+test("state dan steps tidak boleh bersamaan", () => {
   const both = compile(
     withWidget("  - type: stat\n    bind: temp.value\n    state: { threshold: 1, above: A }\n    steps:\n      - at: 1\n        text: A\n"),
   );
   assert.equal(both.ok, false);
+});
+
+test("state/steps didukung pada chart, text, switch, dan slider", () => {
+  const cases = [
+    "  - type: chart\n    bind: temp.value\n    state:\n      threshold: 30\n      above: Panas\n",
+    "  - type: text\n    content: Halo\n    steps:\n      - at: 1\n        text: Satu\n",
+    "  - type: switch\n    bind: temp.value\n    state:\n      threshold: true\n      equal: Nyala\n",
+    "  - type: slider\n    bind: temp.value\n    steps:\n      - at: 50\n        text: Setengah\n",
+  ];
+  for (const widget of cases) {
+    const r = compile(base(widget));
+    assert.equal(r.ok, true, widget);
+    if (!r.ok) continue;
+    assert.ok(r.ast.widgets[0]!.conditional, widget);
+  }
+});
+
+test("nilai tepi conditions: -0, string kosong, Infinity, NaN, dan fallback", () => {
+  const negZero = compile(
+    base("  - type: stat\n    bind: temp.value\n    steps:\n      - at: 0\n        text: Nol\n      - at: -0\n        text: MinNol\n"),
+  );
+  assert.equal(negZero.ok, false);
+  assert.ok(negZero.errors.some((e) => e.code === "DUPLICATE_STEP"));
+
+  const empty = compile(
+    base("  - type: stat\n    bind: temp.value\n    state:\n      threshold: \"\"\n      equal: Kosong\n"),
+  );
+  assert.equal(empty.ok, true);
+  if (empty.ok) assert.equal(empty.ast.widgets[0]!.conditional!.kind, "state");
+
+  for (const literal of [".inf", ".nan"]) {
+    const r = compile(
+      base(`  - type: stat\n    bind: temp.value\n    state:\n      threshold: ${literal}\n      above: Panas\n`),
+    );
+    assert.equal(r.ok, false, literal);
+    assert.equal(r.errors[0]!.code, "INVALID_TYPE", literal);
+  }
+
+  const fallback = compile(
+    base("  - type: gauge\n    bind: temp.value\n    steps:\n      - at: 80\n        text: Tinggi\n      - text: Rendah\n"),
+  );
+  assert.equal(fallback.ok, true);
+  if (fallback.ok) {
+    const c = fallback.ast.widgets[0]!.conditional!;
+    assert.equal(c.kind, "steps");
+    if (c.kind === "steps") assert.deepEqual(c.steps.map((s) => s.at), [80, null]);
+  }
+
+  const emptyText = compile(
+    base("  - type: stat\n    bind: temp.value\n    steps:\n      - at: 1\n        text: \"\"\n"),
+  );
+  assert.equal(emptyText.ok, false);
+  assert.equal(emptyText.errors[0]!.code, "INVALID_TYPE");
 });
 
 // ── switch & slider ───────────────────────────────────────────────

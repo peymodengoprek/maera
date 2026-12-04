@@ -145,6 +145,103 @@ function extractDashboardBlocks(markdown: string): string[] {
   return blocks;
 }
 
+function parity(source: string): { compiled: boolean; schema: boolean } {
+  const ajv = new Ajv({ strict: false, allErrors: true });
+  const validate = ajv.compile(generateSchema());
+  return {
+    compiled: compile(source).ok,
+    schema: validate(load(source)) === true,
+  };
+}
+
+test("paritas: write_method case-insensitive dan URL case-insensitive", () => {
+  const rest = `app:
+  title: T
+sources:
+  api:
+    type: rest
+    url: HTTPS://example.com/api
+    write_method: patch
+widgets: []
+`;
+  assert.deepEqual(parity(rest), { compiled: true, schema: true });
+
+  const ws = `app:
+  title: T
+sources:
+  mq:
+    type: mqtt
+    url: WSS://example.com/mqtt
+    topic: in/topic
+widgets: []
+`;
+  assert.deepEqual(parity(ws), { compiled: true, schema: true });
+
+  for (const method of ["POST", "put", "PATCH", "DeLeTe"]) {
+    const source = rest.replace("patch", method);
+    const result = parity(source);
+    assert.equal(result.compiled, result.schema, method);
+    assert.equal(result.compiled, method.toLowerCase() !== "delete", method);
+  }
+});
+
+test("paritas: above/below ditolak untuk threshold string/boolean", () => {
+  const widget = (threshold: string, branch: string) => `app:
+  title: T
+sources:
+  temp:
+    type: mock
+widgets:
+  - type: stat
+    bind: temp.value
+    state:
+      threshold: ${threshold}
+      ${branch}: Panas
+`;
+  for (const [threshold, branch] of [
+    ["\"panas\"", "above"],
+    ["\"panas\"", "below"],
+    ["true", "above"],
+    ["false", "below"],
+  ] as const) {
+    const result = parity(widget(threshold, branch));
+    assert.deepEqual(result, { compiled: false, schema: false }, `${threshold} ${branch}`);
+  }
+
+  assert.deepEqual(parity(widget("30", "above")), { compiled: true, schema: true });
+});
+
+test("paritas: outcome { text: \"\" } ditolak compiler dan JSON Schema", () => {
+  const state = `app:
+  title: T
+sources:
+  temp:
+    type: mock
+widgets:
+  - type: stat
+    bind: temp.value
+    state:
+      threshold: 30
+      above:
+        text: ""
+`;
+  assert.deepEqual(parity(state), { compiled: false, schema: false });
+
+  const steps = `app:
+  title: T
+sources:
+  temp:
+    type: mock
+widgets:
+  - type: stat
+    bind: temp.value
+    steps:
+      - at: 30
+        text: ""
+`;
+  assert.deepEqual(parity(steps), { compiled: false, schema: false });
+});
+
 test("contoh dashboard di README.md dan docs/syntax.md valid (compile + JSON Schema)", () => {
   const ajv = new Ajv({ strict: false, allErrors: true });
   const validate = ajv.compile(generateSchema());

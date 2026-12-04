@@ -128,6 +128,17 @@ const STATE_SCHEMA: JsonSchema = {
     below: OUTCOME_SCHEMA,
     equal: OUTCOME_SCHEMA,
   },
+  allOf: [
+    {
+      if: {
+        properties: { threshold: { type: ["string", "boolean"] } },
+        required: ["threshold"],
+      },
+      then: {
+        not: { anyOf: [{ required: ["above"] }, { required: ["below"] }] },
+      },
+    },
+  ],
 };
 
 const STEPS_SCHEMA: JsonSchema = {
