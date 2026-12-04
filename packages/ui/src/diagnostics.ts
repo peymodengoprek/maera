@@ -235,7 +235,7 @@ export function createDiagnosticsView(
   doc: Document,
   options: DiagnosticsViewOptions = {},
 ): DiagnosticsView {
-  injectStyles(doc);
+  const releaseStyles = injectStyles(doc);
   const win = doc.defaultView;
   const host = options.host ?? doc.body;
   let overlay: HTMLElement | null = null;
@@ -306,6 +306,7 @@ export function createDiagnosticsView(
       win?.removeEventListener("maera:diagnostics", onDiagnostics);
       removeOverlay();
       removePanel();
+      releaseStyles();
     },
   };
 }

@@ -158,8 +158,9 @@ registerWidget("status", (ctx) => {
     // 1) state:/steps: untuk data angka. Titik menyala hanya jika ada `status`.
     const out = outcomeOf(ctx, v);
     if (out) {
-      wrap.dataset["state"] = out.status ? "on" : "off";
-      label.textContent = out.text ?? "";
+      const on = Boolean(out.status);
+      wrap.dataset["state"] = on ? "on" : "off";
+      label.textContent = on ? onText : offText;
       return;
     }
     // 2) on/off untuk data boolean (atau teks seperti "on"/"off").
@@ -197,8 +198,10 @@ registerWidget("switch", (ctx) => {
   let displayValue: unknown = storeValue;
   let pending = false;
   let error = "";
+  let destroyed = false;
 
   const render = () => {
+    if (destroyed) return;
     const state = toBool(displayValue);
     input.checked = state === true;
     input.disabled = pending;
@@ -223,13 +226,14 @@ registerWidget("switch", (ctx) => {
   };
 
   const unsubscribe = store.subBinding(b, (v) => {
+    if (destroyed) return;
     storeValue = v;
     displayValue = v;
     render();
   });
 
   const onChange = () => {
-    if (pending) return;
+    if (destroyed || pending) return;
     const next = input.checked;
     displayValue = next;
     pending = true;
@@ -238,11 +242,13 @@ registerWidget("switch", (ctx) => {
 
     void store.write(b, next).then(
       () => {
+        if (destroyed) return;
         pending = false;
         if (toBool(storeValue) !== next) displayValue = next;
         render();
       },
       (e: unknown) => {
+        if (destroyed) return;
         pending = false;
         error = writeErrorMessage(e);
         displayValue = storeValue;
@@ -255,6 +261,7 @@ registerWidget("switch", (ctx) => {
   render();
 
   return () => {
+    destroyed = true;
     input.removeEventListener("change", onChange);
     unsubscribe();
     delete ctx.card.dataset["write"];
@@ -299,8 +306,11 @@ registerWidget("slider", (ctx) => {
   let displayValue = storeValue;
   let pending = false;
   let error = "";
+  let interacting = false;
+  let destroyed = false;
 
   const render = () => {
+    if (destroyed) return;
     input.value = String(clamp(displayValue ?? min));
     valueLabel.textContent = displayValue === null ? EMPTY : formatValue(displayValue);
     input.disabled = pending;
@@ -324,12 +334,25 @@ registerWidget("slider", (ctx) => {
   };
 
   const unsubscribe = store.subBinding(b, (v) => {
+    if (destroyed) return;
     storeValue = asNumber(v);
+    if (interacting) return;
     displayValue = storeValue;
     render();
   });
 
+  const startInteraction = () => {
+    if (destroyed) return;
+    interacting = true;
+  };
+
+  const endInteraction = () => {
+    interacting = false;
+  };
+
   const onInput = () => {
+    if (destroyed) return;
+    interacting = true;
     if (pending) return;
     const next = Number(input.value);
     if (!Number.isFinite(next)) return;
@@ -339,7 +362,8 @@ registerWidget("slider", (ctx) => {
   };
 
   const onChange = () => {
-    if (pending) return;
+    interacting = false;
+    if (destroyed || pending) return;
     const next = Number(input.value);
     if (!Number.isFinite(next)) return;
 
@@ -350,11 +374,13 @@ registerWidget("slider", (ctx) => {
 
     void store.write(b, next).then(
       () => {
+        if (destroyed) return;
         pending = false;
         if (storeValue !== next) displayValue = next;
         render();
       },
       (e: unknown) => {
+        if (destroyed) return;
         pending = false;
         error = writeErrorMessage(e);
         displayValue = storeValue;
@@ -363,13 +389,22 @@ registerWidget("slider", (ctx) => {
     );
   };
 
+  input.addEventListener("pointerdown", startInteraction);
   input.addEventListener("input", onInput);
   input.addEventListener("change", onChange);
+  input.addEventListener("pointerup", endInteraction);
+  input.addEventListener("pointercancel", endInteraction);
+  input.addEventListener("blur", endInteraction);
   render();
 
   return () => {
+    destroyed = true;
+    input.removeEventListener("pointerdown", startInteraction);
     input.removeEventListener("input", onInput);
     input.removeEventListener("change", onChange);
+    input.removeEventListener("pointerup", endInteraction);
+    input.removeEventListener("pointercancel", endInteraction);
+    input.removeEventListener("blur", endInteraction);
     unsubscribe();
     delete ctx.card.dataset["write"];
   };
@@ -380,7 +415,9 @@ registerWidget("chart", (ctx) => {
   const b = node.bind;
   if (!b) return;
 
-  const capacity = Math.max(2, Math.round(num(node.props["points"], 60)));
+  const rawPoints = node.props["points"];
+  const requestedPoints = typeof rawPoints === "number" && Number.isFinite(rawPoints) ? Math.trunc(rawPoints) : 60;
+  const capacity = Math.max(2, Math.min(1000, requestedPoints));
   const min = typeof node.props["min"] === "number" ? node.props["min"] : undefined;
   const max = typeof node.props["max"] === "number" ? node.props["max"] : undefined;
   const W = 300;
@@ -390,7 +427,9 @@ registerWidget("chart", (ctx) => {
   for (const y of [25, 50, 75]) root.append(svg(doc, "line", { x1: 0, x2: W, y1: y, y2: y, class: "maera-chart-grid" }));
   const area = svg(doc, "path", { class: "maera-chart-area" });
   const line = svg(doc, "path", { class: "maera-chart-line" });
-  root.append(area, line);
+  const point = svg(doc, "circle", { cx: W / 2, cy: H / 2, r: 3, class: "maera-chart-point" });
+  point.setAttribute("display", "none");
+  root.append(area, line, point);
 
   const meta = el(doc, "div", "maera-chart-meta");
   const now = el(doc, "span", "maera-chart-now");
@@ -408,9 +447,19 @@ registerWidget("chart", (ctx) => {
     const g = chartPath(values, capacity, { min, max, width: W, height: H, pad: 4 });
     line.setAttribute("d", g?.line ?? "");
     area.setAttribute("d", g?.area ?? "");
+    point.setAttribute("display", values.length === 1 ? "inline" : "none");
+
+    let lo = values[0];
+    let hi = values[0];
+    for (let i = 1; i < values.length; i += 1) {
+      const value = values[i]!;
+      if (value < lo!) lo = value;
+      if (value > hi!) hi = value;
+    }
+
     const last = values[values.length - 1];
     now.textContent = last === undefined ? EMPTY : `${formatValue(last)} ${unitOf(ctx)}`.trim();
-    range.textContent = values.length ? `min ${formatValue(Math.min(...values))} · maks ${formatValue(Math.max(...values))}` : "";
+    range.textContent = values.length ? `min ${formatValue(lo)} · maks ${formatValue(hi)}` : "";
     root.setAttribute("aria-label", `${node.title ?? "Grafik"}: ${now.textContent}`);
   };
 

@@ -7,14 +7,17 @@ export function formatValue(v: unknown, decimals?: number): string {
   if (v === undefined || v === null) return EMPTY;
   if (typeof v === "number") {
     if (!Number.isFinite(v)) return EMPTY;
-    return decimals === undefined ? String(Math.round(v * 100) / 100) : v.toFixed(decimals);
+    if (decimals === undefined) return String(Math.round(v * 100) / 100);
+    const digits = Math.max(0, Math.min(20, Math.trunc(decimals)));
+    return v.toFixed(digits);
   }
   return String(v);
 }
 
 /** Posisi nilai dalam rentang [min, max] sebagai 0..1. Nilai bukan angka -> 0. */
 export function ratio(v: unknown, min: number, max: number): number {
-  if (typeof v !== "number" || !Number.isFinite(v) || max <= min) return 0;
+  if (typeof v !== "number" || !Number.isFinite(v)) return 0;
+  if (max <= min) return v >= max ? 1 : 0;
   return Math.min(1, Math.max(0, (v - min) / (max - min)));
 }
 
@@ -66,8 +69,16 @@ export function chartPath(values: number[], capacity: number, opts: ChartOptions
   const { width = 300, height = 100, pad = 4 } = opts;
   const cap = Math.max(capacity, n);
 
-  let lo = opts.min ?? Math.min(...values);
-  let hi = opts.max ?? Math.max(...values);
+  let dataLo = values[0]!;
+  let dataHi = values[0]!;
+  for (let i = 1; i < n; i += 1) {
+    const v = values[i]!;
+    if (v < dataLo) dataLo = v;
+    if (v > dataHi) dataHi = v;
+  }
+
+  let lo = opts.min ?? dataLo;
+  let hi = opts.max ?? dataHi;
   if (hi <= lo) {
     lo -= 1;
     hi += 1;

@@ -36,9 +36,15 @@ export function mount(a: maeraAST | HTMLElement, b: HTMLElement | maeraAST, opts
   }
 
   const doc = container.ownerDocument;
-  injectStyles(doc);
+  const releaseStyles = injectStyles(doc);
 
-  const maxPoints = ast.widgets.reduce((m, w) => (typeof w.props["points"] === "number" ? Math.max(m, Math.ceil(w.props["points"])) : m), 100);
+  const maxPoints = ast.widgets.reduce((m, w) => {
+    const p = w.props["points"];
+    if (typeof p === "number" && Number.isFinite(p)) {
+      return Math.max(m, Math.max(2, Math.min(1000, Math.trunc(p))));
+    }
+    return m;
+  }, 100);
   const manageSources = opts.manageSources ?? true;
   const store = opts.store ?? createStore({ historyLimit: maxPoints });
   container.replaceChildren();
@@ -48,8 +54,13 @@ export function mount(a: maeraAST | HTMLElement, b: HTMLElement | maeraAST, opts
   const header = el(doc, "header", "maera-header");
   header.append(el(doc, "h1", "maera-title", ast.app.title));
 
+  const rawColumns = ast.app?.columns;
+  const columns = typeof rawColumns === "number" && Number.isFinite(rawColumns)
+    ? Math.max(1, Math.min(24, Math.trunc(rawColumns)))
+    : 12;
+
   const grid = el(doc, "div", "maera-grid");
-  grid.style.gridTemplateColumns = `repeat(${ast.app.columns}, minmax(0, 1fr))`;
+  grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
 
   const cleanups: Array<() => void> = [];
 
@@ -57,7 +68,7 @@ export function mount(a: maeraAST | HTMLElement, b: HTMLElement | maeraAST, opts
     const card = el(doc, "section", "maera-widget maera-card");
     card.dataset["type"] = node.type;
     card.dataset["id"] = node.id;
-    const cols = Math.max(1, Math.min(node.cols, ast.app.columns));
+    const cols = Math.max(1, Math.min(node.cols, columns));
     const rows = Math.max(1, node.rows ?? 1);
     card.dataset["cols"] = String(cols);
     card.dataset["rows"] = String(rows);
@@ -110,15 +121,30 @@ export function mount(a: maeraAST | HTMLElement, b: HTMLElement | maeraAST, opts
 
   const shouldRun = opts.run ?? manageSources;
   const runner = shouldRun ? startSources(ast, store, opts.onError ? { onError: opts.onError } : {}) : undefined;
+  let destroyed = false;
 
   return {
     store,
     destroy() {
-      if (manageSources) runner?.stop();
-      cleanups.forEach((fn) => fn());
-      container.replaceChildren();
-      container.classList.remove("maera");
-      delete container.dataset["theme"];
+      if (destroyed) return;
+      destroyed = true;
+      try {
+        if (manageSources) {
+          try {
+            runner?.stop();
+          } catch {}
+        }
+        for (const fn of cleanups) {
+          try {
+            fn();
+          } catch {}
+        }
+      } finally {
+        container.replaceChildren();
+        container.classList.remove("maera");
+        delete container.dataset["theme"];
+        releaseStyles();
+      }
     },
   };
 }

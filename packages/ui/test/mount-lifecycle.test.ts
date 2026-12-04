@@ -88,3 +88,115 @@ test("backward-compat mount(ast, container) still works", async () => {
   assert.ok(handle.store.history("dev").length >= 1);
   handle.destroy();
 });
+
+test("store.write resolved/rejected after destroy does not mutate DOM nor data-write", async () => {
+  const { window, container } = setupDOM();
+  const res = compile(`
+    app:
+      title: Test
+    sources:
+      device:
+        type: mock
+    widgets:
+      - type: switch
+        bind: device.power
+  `);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  const store = createStore();
+  const handle = mount(container, res.ast, { store, run: false });
+  
+  const switchCard = container.querySelector<HTMLElement>('[data-type="switch"]')!;
+  const switchInput = switchCard.querySelector<HTMLInputElement>(".maera-switch-input")!;
+  const switchWrap = switchCard.querySelector<HTMLElement>(".maera-switch")!;
+  
+  store.set("device", { power: true, level: 40 });
+  switchInput.checked = false;
+  switchInput.dispatchEvent(new window.Event("change"));
+  assert.equal(switchWrap.dataset["pending"], "true");
+  assert.equal(switchCard.dataset["write"], "pending");
+  
+  handle.destroy();
+  
+  assert.equal(container.childElementCount, 0);
+  assert.equal(switchCard.dataset["write"], undefined, "data-write harus undefined setelah destroy()");
+  
+  await sleep(50);
+  assert.equal(switchCard.dataset["write"], undefined);
+});
+
+test("slider drag mempertahankan nilai pengguna saat store berubah sebelum change", async () => {
+  const { window, container } = setupDOM();
+  const res = compile(`
+    app:
+      title: Test
+    sources:
+      device:
+        type: mock
+    widgets:
+      - type: slider
+        bind: device.level
+        min: 0
+        max: 100
+        step: 5
+  `);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  const store = createStore();
+  const handle = mount(container, res.ast, { store, run: false });
+  
+  const sliderCard = container.querySelector<HTMLElement>('[data-type="slider"]')!;
+  const sliderInput = sliderCard.querySelector<HTMLInputElement>(".maera-slider-input")!;
+  const sliderValue = sliderCard.querySelector<HTMLElement>(".maera-slider-value")!;
+  
+  store.set("device", { level: 40 });
+  assert.equal(sliderInput.value, "40");
+  assert.equal(sliderValue.textContent, "40");
+  
+  sliderInput.value = "65";
+  sliderInput.dispatchEvent(new window.Event("input"));
+  assert.equal(sliderInput.value, "65");
+  assert.equal(sliderValue.textContent, "65");
+  
+  store.set("device", { level: 20 });
+  assert.equal(sliderInput.value, "65", "input.value harus mempertahankan drag hingga change");
+  assert.equal(sliderValue.textContent, "65", "label slider harus mempertahankan drag hingga change");
+  
+  sliderInput.dispatchEvent(new window.Event("change"));
+  await sleep(20);
+  assert.equal(sliderInput.value, "20");
+  assert.equal(sliderValue.textContent, "20");
+  
+  handle.destroy();
+});
+
+test("mount dua kali menghasilkan satu #maera-styles, destroy pertama tetap mengholding, destroy kedua menghapus", () => {
+  const { window, doc } = setupDOM();
+  const container = doc.createElement("div") as unknown as HTMLElement;
+  doc.body.appendChild(container);
+  const container2 = doc.createElement("div") as unknown as HTMLElement;
+  doc.body.appendChild(container2);
+  
+  const ast = compile(`
+    app:
+      title: Test
+    sources:
+      dev:
+        type: mock
+    widgets:
+      - type: stat
+        bind: dev.value
+  `).ast;
+  
+  const handle1 = mount(container, ast);
+  const handle2 = mount(container2, ast);
+  
+  const styleNodes = doc.querySelectorAll("#maera-styles");
+  assert.equal(styleNodes.length, 1, "harus hanya satu style tag");
+  
+  handle1.destroy();
+  assert.ok(doc.querySelector("#maera-styles"), "style tag harus masih ada setelah destroy pertama");
+  
+  handle2.destroy();
+  assert.equal(doc.querySelectorAll("#maera-styles").length, 0, "style tag harus dihapus setelah destroy kedua");
+});
