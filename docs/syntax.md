@@ -1,6 +1,6 @@
 # Maera Syntax Reference
 
-A Maera dashboard is a declarative YAML document saved with the `.maera` extension (for example `pages/index.maera`). **One file defines one dashboard.** This reference documents every key accepted by the compiler in `@maera-js/core`, the file-based routing conventions in `@maera-js/cli`, and the client runtime behavior in `@maera-js/ui` and `@maera-js/router` (v0.5.4).
+A Maera dashboard is a declarative YAML document saved with the `.maera` extension (for example `pages/index.maera`). **One file defines one dashboard.** This reference documents every key accepted by the compiler in `@maera-js/core`, the file-based routing conventions in `@maera-js/cli`, and the client runtime behavior in `@maera-js/ui` and `@maera-js/router` (v0.6.0).
 
 - [Project Structure, Routing, & Build](#project-structure-routing--build)
 - [Top-Level Structure](#top-level-structure)

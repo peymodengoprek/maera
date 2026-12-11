@@ -5,6 +5,17 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 
+## [0.6.0] - 2026-12-12
+
+### Changed
+- Rilis lockstep: versi `@maera-js/core`, `@maera-js/ui`, `@maera-js/router`, dan `@maera-js/cli` diselaraskan ke `0.6.0`, termasuk rentang dependensi internal pada monorepo.
+
+### Added
+- Skrip `npm run check:versions` untuk memverifikasi konsistensi versi paket, dependensi internal, dan entri `CHANGELOG.md` sebelum rilis.
+
+### Docs
+- Sinkronisasi referensi versi di `README.md` dan `docs/syntax.md`, pencantuman `@maera-js/router` pada `AGENTS.md`, serta catatan semantik `state` numerik ketika nilai sama dengan threshold.
+
 ## [0.5.2] - 2026-11-28
 
 ### Added
