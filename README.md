@@ -1,6 +1,6 @@
-# Maera Syntax & Architecture Reference (v0.5.4)
+# Maera Syntax & Architecture Reference (v0.6.0)
 
-This document covers the complete specification of the `.maera` declarative configuration language, the file-based routing conventions for the `pages/` folder, and runtime behavior across `@maera-js/core`, `@maera-js/ui`, `@maera-js/router`, and `@maera-js/cli` (`0.5.4`).
+This document covers the complete specification of the `.maera` declarative configuration language, the file-based routing conventions for the `pages/` folder, and runtime behavior across `@maera-js/core`, `@maera-js/ui`, `@maera-js/router`, and `@maera-js/cli` (`0.6.0`).
 
 ---
 
@@ -405,7 +405,7 @@ widgets:
 
 ---
 
-## 7. CLI command reference (`@maera-js/cli@0.5.4`)
+## 7. CLI command reference (`@maera-js/cli@0.6.0`)
 
 ```bash
 # Create the pages/ folder and a minimal pages/index.maera ready to run

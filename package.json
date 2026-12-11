@@ -1,7 +1,7 @@
 {
   "name": "maera-monorepo",
   "private": true,
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "maera — UI-ready JavaScript framework untuk dashboard IoT deklaratif (1 file index.maera = 1 dashboard).",
   "workspaces": ["packages/*"],
   "engines": { "node": ">=18" },
@@ -11,6 +11,7 @@
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "check:example": "npm run check:example -w @maera-js/core",
+    "check:versions": "node scripts/check-versions.mjs",
     "schema": "npm run build -w @maera-js/core && tsx packages/cli/src/bin.ts schema",
     "example": "npm run build && node packages/cli/dist/bin.js build examples/index.maera -o dist/example.html"
   },
