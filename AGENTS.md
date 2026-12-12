@@ -6,3 +6,4 @@
 - **Conditions (`state:` & `steps:`):** Supported on all 7 widget types (`stat`, `gauge`, `chart`, `status`, `text`, `switch`, `slider`). Cannot be combined on the same widget. `at` is inclusive (`value >= at`), order-independent, and one step without `at` acts as fallback. For numeric `state`, a value equal to `threshold` uses `equal` (or `above` if `equal` is omitted).
 - **UI (`@maera-js/ui`):** DOM/SVG renderer with 12-column grid and theme customization via `--m-*` CSS variables[cite: 5].
 - **Verification Gate:** Always run `npm run build`, `npm test`, `npm run typecheck`, `npm run check:example`, and `npm run check:versions` before committing.
+- **Release:** Publish npm berurutan `core` -> `ui` -> `router` -> `cli`; ikuti `RELEASING.md`.
