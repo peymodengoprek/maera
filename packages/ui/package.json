@@ -22,7 +22,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "tsx --test test/format.test.ts test/renderer.test.ts test/diagnostics.test.ts test/mount-lifecycle.test.ts",
+    "test": "tsx --test test/format.test.ts test/renderer.test.ts test/diagnostics.test.ts test/mount-lifecycle.test.ts test/style-guard.test.ts test/theme-contract.test.ts test/style-golden.test.ts",
 
     "prepublishOnly": "npm run build"
   },
