@@ -11,9 +11,9 @@ test("contoh index.maera terkompilasi tanpa error", () => {
   if (!r.ok) return;
   assert.equal(r.ast.app.title, "Greenhouse Monitor");
   assert.deepEqual(Object.keys(r.ast.sources), ["temperature", "humidity"]);
-  assert.equal(r.ast.widgets.length, 5);
+  assert.equal(r.ast.widgets.length, 2);
   assert.deepEqual(r.ast.widgets[0]!.bind, { s: "temperature", p: ["value"] });
-  assert.equal(r.ast.widgets[0]!.props["max"], 50);
+  assert.equal(r.ast.widgets[0]!.props["max"], 40);
   assert.equal(r.ast.widgets[0]!.id, "w0");
 });
 
@@ -66,22 +66,22 @@ test("binding ke source yang tidak ada", () => {
 });
 
 test("binding berformat salah & tipe properti salah", () => {
-  const r = compile(base("  - type: gauge\n    bind: tempvalue\n    min: abc\n"));
+  const r = compile(base("  - type: chart\n    bind: tempvalue\n    min: abc\n"));
   assert.equal(r.ok, false);
   const codes = r.errors.map((e) => e.code).sort();
   assert.deepEqual(codes, ["INVALID_BINDING", "INVALID_TYPE"]);
 });
 
 test("min >= max ditolak; cols dan rows di luar rentang ditolak", () => {
-  const r = compile(base("  - type: gauge\n    bind: temp.value\n    min: 10\n    max: 5\n    cols: 20\n    rows: 10\n"));
+  const r = compile(base("  - type: chart\n    bind: temp.value\n    min: 10\n    max: 5\n    cols: 20\n    rows: 10\n"));
   assert.equal(r.ok, false);
   assert.deepEqual(r.errors.map((e) => e.code).sort(), ["OUT_OF_RANGE", "OUT_OF_RANGE", "OUT_OF_RANGE"]);
 });
 
-test("widget text wajib content; widget lain wajib bind", () => {
-  const r = compile(base("  - type: text\n  - type: stat\n"));
+test("widget stat dan chart wajib bind", () => {
+  const r = compile(base("  - type: stat\n  - type: chart\n"));
   assert.equal(r.ok, false);
-  assert.deepEqual(r.errors.map((e) => e.path), ["widgets[0].content", "widgets[1].bind"]);
+  assert.deepEqual(r.errors.map((e) => e.path), ["widgets[0].bind", "widgets[1].bind"]);
 });
 
 test("source rest butuh url http(s)", () => {
@@ -99,8 +99,8 @@ test("sequence sejajar dengan induk (tanpa indentasi) tetap terlacak", () => {
 
 test("block scalar literal '|' tidak membentuk frame bayangan", () => {
   const src = base(
-    "  - type: text\n" +
-      "    content: |\n" +
+    "  - type: stat\n" +
+      "    unit: |\n" +
       "      title: palsu\n" +
       "      - type: stat\n" +
       "  - type: banana\n" +
@@ -116,8 +116,8 @@ test("block scalar literal '|' tidak membentuk frame bayangan", () => {
 
 test("block scalar folded '>' dengan komentar inline dan CRLF tetap akurat", () => {
   const src = base(
-    "  - type: text\r\n" +
-      "    content: >- # catatan\n" +
+    "  - type: stat\r\n" +
+      "    unit: >- # catatan\n" +
       "      title: palsu\n" +
       "      - type: stat\n" +
       "  - type: banana\r\n" +
@@ -138,7 +138,7 @@ const withWidget = (w: string) => base(w);
 test("state: bentuk string dan objek terkompilasi", () => {
   const r = compile(
     withWidget(
-      "  - type: status\n    bind: temp.value\n    state:\n      threshold: 30\n      above: { text: Panas, status: danger }\n      below: Normal\n",
+      "  - type: stat\n    bind: temp.value\n    state:\n      threshold: 30\n      above: { text: Panas, status: danger }\n      below: Normal\n",
     ),
   );
   assert.equal(r.ok, true);
@@ -154,7 +154,7 @@ test("state: bentuk string dan objek terkompilasi", () => {
 test("steps: diurutkan menurun, cadangan (tanpa at) paling akhir", () => {
   const r = compile(
     withWidget(
-      "  - type: gauge\n    bind: temp.value\n    steps:\n      - text: Dingin\n      - at: 20\n        status: warning\n      - at: 80\n        text: Penuh\n        status: ok\n",
+      "  - type: chart\n    bind: temp.value\n    steps:\n      - text: Dingin\n      - at: 20\n        status: warning\n      - at: 80\n        text: Penuh\n        status: ok\n",
     ),
   );
   assert.equal(r.ok, true);
@@ -166,7 +166,7 @@ test("steps: diurutkan menurun, cadangan (tanpa at) paling akhir", () => {
 
 test("steps: kesalahan dilaporkan dengan path dan baris yang benar", () => {
   const src = withWidget(
-    "  - type: gauge\n    bind: temp.value\n    steps:\n      - at: 50\n        status: denger\n      - at: 50\n        text: X\n      - at: 10\n",
+    "  - type: chart\n    bind: temp.value\n    steps:\n      - at: 50\n        status: denger\n      - at: 50\n        text: X\n      - at: 10\n",
   );
   const r = compile(src);
   assert.equal(r.ok, false);
@@ -194,12 +194,10 @@ test("state dan steps tidak boleh bersamaan", () => {
   assert.equal(both.ok, false);
 });
 
-test("state/steps didukung pada chart, text, switch, dan slider", () => {
+test("state/steps didukung pada chart dan stat", () => {
   const cases = [
     "  - type: chart\n    bind: temp.value\n    state:\n      threshold: 30\n      above: Panas\n",
-    "  - type: text\n    content: Halo\n    steps:\n      - at: 1\n        text: Satu\n",
-    "  - type: switch\n    bind: temp.value\n    state:\n      threshold: true\n      equal: Nyala\n",
-    "  - type: slider\n    bind: temp.value\n    steps:\n      - at: 50\n        text: Setengah\n",
+    "  - type: stat\n    bind: temp.value\n    steps:\n      - at: 50\n        text: Setengah\n",
   ];
   for (const widget of cases) {
     const r = compile(base(widget));
@@ -231,7 +229,7 @@ test("nilai tepi conditions: -0, string kosong, Infinity, NaN, dan fallback", ()
   }
 
   const fallback = compile(
-    base("  - type: gauge\n    bind: temp.value\n    steps:\n      - at: 80\n        text: Tinggi\n      - text: Rendah\n"),
+    base("  - type: chart\n    bind: temp.value\n    steps:\n      - at: 80\n        text: Tinggi\n      - text: Rendah\n"),
   );
   assert.equal(fallback.ok, true);
   if (fallback.ok) {
@@ -246,83 +244,6 @@ test("nilai tepi conditions: -0, string kosong, Infinity, NaN, dan fallback", ()
   assert.equal(emptyText.ok, false);
   assert.equal(emptyText.errors[0]!.code, "INVALID_TYPE");
 });
-
-// ── switch & slider ───────────────────────────────────────────────
-
-test("widget switch terkompilasi dengan label opsional", () => {
-  const r = compile(
-    withWidget(
-      "  - type: switch\n    bind: temp.value\n    label: Pompa\n  - type: switch\n    bind: temp.value\n",
-    ),
-  );
-  assert.equal(r.ok, true);
-  if (!r.ok) return;
-  assert.equal(r.ast.widgets[0]!.type, "switch");
-  assert.deepEqual(r.ast.widgets[0]!.bind, { s: "temp", p: ["value"] });
-  assert.equal(r.ast.widgets[0]!.props["label"], "Pompa");
-  assert.equal(r.ast.widgets[1]!.props["label"], undefined);
-});
-
-test("widget switch wajib bind", () => {
-  const r = compile(withWidget("  - type: switch\n    label: X\n"));
-  assert.equal(r.ok, false);
-  assert.equal(r.errors[0]!.code, "MISSING_FIELD");
-  assert.equal(r.errors[0]!.path, "widgets[0].bind");
-});
-
-test("widget switch menolak kunci asing dengan nomor baris", () => {
-  const src = withWidget("  - type: switch\n    bind: temp.value\n    warna: merah\n");
-  const r = compile(src);
-  assert.equal(r.ok, false);
-  const e = r.errors.find((x) => x.code === "UNKNOWN_KEY")!;
-  assert.ok(e);
-  assert.equal(e.path, "widgets[0].warna");
-  assert.equal(e.line, 9);
-  assert.match(src.split("\n")[e.line! - 1]!, /warna: merah/);
-});
-
-test("widget slider terkompilasi dengan min/max/step", () => {
-  const r = compile(
-    withWidget(
-      "  - type: slider\n    bind: temp.value\n    min: 0\n    max: 100\n    step: 5\n",
-    ),
-  );
-  assert.equal(r.ok, true);
-  if (!r.ok) return;
-  const w = r.ast.widgets[0]!;
-  assert.equal(w.type, "slider");
-  assert.deepEqual(w.bind, { s: "temp", p: ["value"] });
-  assert.equal(w.props["min"], 0);
-  assert.equal(w.props["max"], 100);
-  assert.equal(w.props["step"], 5);
-});
-
-test("widget slider wajib bind dan validasi min < max serta step > 0", () => {
-  const r = compile(
-    withWidget(
-      "  - type: slider\n    min: 10\n    max: 5\n    step: 0\n",
-    ),
-  );
-  assert.equal(r.ok, false);
-  const paths = r.errors.map((e) => e.path);
-  assert.ok(paths.includes("widgets[0].bind"));
-  assert.ok(paths.includes("widgets[0].min"));
-  assert.ok(paths.includes("widgets[0].step"));
-  const codes = r.errors.map((e) => e.code);
-  assert.ok(codes.includes("MISSING_FIELD"));
-  assert.ok(codes.includes("OUT_OF_RANGE"));
-});
-
-test("widget slider menolak kunci asing dan tipe non-numerik", () => {
-  const r = compile(
-    withWidget("  - type: slider\n    bind: temp.value\n    min: abc\n    foo: 1\n"),
-  );
-  assert.equal(r.ok, false);
-  const byPath = Object.fromEntries(r.errors.map((e) => [e.path, e]));
-  assert.equal(byPath["widgets[0].min"]?.code, "INVALID_TYPE");
-  assert.equal(byPath["widgets[0].foo"]?.code, "UNKNOWN_KEY");
-});
-
 
 test("opsi tulis source rest & mqtt diterima dan divalidasi", () => {
   const ok = compile(`app:
@@ -434,9 +355,6 @@ widgets:
   - type: chart
     bind: temp.value
     colums: 6
-  - type: text
-    content: Halo
-    bind: temp.value
 `;
   const r = compile(src);
   assert.equal(r.ok, false);
@@ -594,45 +512,24 @@ test("penerimaan dan default nilai cols (1..12) serta rows (1..6) di AST", () =>
   assert.equal(r2.ast.widgets[0]!.rows, 2);
 });
 
-test("default rows per tipe: gauge & chart 2, widget lain 1", () => {
-  const src = base(`  - type: gauge
-    bind: temp.value
-  - type: chart
+test("default rows per tipe: chart 2, stat 1", () => {
+  const src = base(`  - type: chart
     bind: temp.value
   - type: stat
-    bind: temp.value
-  - type: status
-    bind: temp.value
-  - type: text
-    content: Halo
-  - type: switch
-    bind: temp.value
-  - type: slider
     bind: temp.value
 `);
   const r = compile(src);
   assert.equal(r.ok, true);
   if (!r.ok) return;
   const rows = Object.fromEntries(r.ast.widgets.map((w) => [w.type, w.rows]));
-  assert.equal(rows["gauge"], 2);
   assert.equal(rows["chart"], 2);
   assert.equal(rows["stat"], 1);
-  assert.equal(rows["status"], 1);
-  assert.equal(rows["text"], 1);
-  assert.equal(rows["switch"], 1);
-  assert.equal(rows["slider"], 1);
 });
 
-test("rows eksplisit menimpa default gauge & chart", () => {
-  const src = base(`  - type: gauge
+test("rows eksplisit menimpa default chart", () => {
+  const src = base(`  - type: chart
     bind: temp.value
     rows: 1
-  - type: chart
-    bind: temp.value
-    rows: 1
-  - type: gauge
-    bind: temp.value
-    rows: 3
   - type: chart
     bind: temp.value
     rows: 4
@@ -642,7 +539,7 @@ test("rows eksplisit menimpa default gauge & chart", () => {
   if (!r.ok) return;
   assert.deepEqual(
     r.ast.widgets.map((w) => w.rows),
-    [1, 1, 3, 4],
+    [1, 4],
   );
 });
 

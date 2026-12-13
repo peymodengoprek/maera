@@ -17,14 +17,14 @@ sources:
     unit: "%"
 
 widgets:
-  - type: gauge
-    title: Suhu
+  - type: chart
+    title: Tren Suhu
     bind: temperature.value
-    min: 0
-    max: 50
-    unit: "°C"
-    cols: 4
-    rows: 1
+    points: 60
+    min: 15
+    max: 40
+    cols: 8
+    rows: 2
     steps:
       - at: 33
         text: Terlalu panas
@@ -51,29 +51,3 @@ widgets:
         text: Lembap
         status: info
       below: Normal
-
-  - type: status
-    title: Kipas
-    bind: temperature.value
-    cols: 4
-    rows: 1
-    state:
-      threshold: 30
-      above:
-        text: Menyala
-        status: warning
-      below: Mati
-
-  - type: chart
-    title: Tren Suhu
-    bind: temperature.value
-    points: 60
-    min: 15
-    max: 40
-    cols: 12
-    rows: 2
-
-  - type: text
-    content: Data suhu dan kelembapan adalah simulasi (mock).
-    cols: 12
-    rows: 1

@@ -5,6 +5,16 @@ Semua perubahan penting pada proyek ini didokumentasikan di file ini.
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan
 proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 
+## [Unreleased]
+
+### Removed
+- Widget `gauge`, `status`, `text`, `switch`, dan `slider` dihapus dari `@maera-js/core` dan `@maera-js/ui`. Hanya `stat` dan `chart` yang tersisa; file `.maera` lama yang memakai tipe tersebut akan dilaporkan sebagai `UNKNOWN_WIDGET`.
+- Helper `ratio` dan `toBool` dihapus dari ekspor publik `@maera-js/ui`.
+
+### Changed
+- Kondisi `state:`/`steps:` kini hanya berlaku pada `stat` dan `chart`.
+- Jalur tulis `Store` (`store.write`, `write_url`, `write_topic`) tetap tersedia di `@maera-js/core`, tetapi tidak lagi punya widget kontrol bawaan di `@maera-js/ui`.
+
 ## [0.6.0] - 2026-12-12
 
 ### Changed

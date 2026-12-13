@@ -72,14 +72,7 @@ export interface MqttSource {
 
 export type SourceNode = MockSource | RestSource | WebSocketSource | MqttSource;
 
-export type WidgetType =
-  | "stat"
-  | "gauge"
-  | "chart"
-  | "status"
-  | "text"
-  | "switch"
-  | "slider";
+export type WidgetType = "stat" | "chart";
 
 export type StatusLevel = "ok" | "info" | "warning" | "danger";
 

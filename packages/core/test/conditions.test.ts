@@ -91,7 +91,7 @@ test("nilai tepi: -0, string kosong, Infinity, dan NaN", () => {
 
 test("integrasi: compile lalu evaluate", () => {
   const r = compile(
-    "app:\n  title: T\nsources:\n  b:\n    type: mock\nwidgets:\n  - type: gauge\n    bind: b.value\n    steps:\n      - at: 50\n        text: Cukup\n      - at: 0\n        text: Rendah\n        status: danger\n",
+    "app:\n  title: T\nsources:\n  b:\n    type: mock\nwidgets:\n  - type: chart\n    bind: b.value\n    steps:\n      - at: 50\n        text: Cukup\n      - at: 0\n        text: Rendah\n        status: danger\n",
   );
   assert.ok(r.ok);
   if (!r.ok) return;

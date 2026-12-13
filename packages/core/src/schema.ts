@@ -21,12 +21,7 @@ const SCHEMA_ID = "https://maera.dev/schema/maera.schema.json";
 
 const WIDGET_DESCRIPTIONS: Record<WidgetType, string> = {
   stat: "Angka besar dengan unit dan jumlah desimal.",
-  gauge: "Pengukur busur dengan rentang min/max.",
   chart: "Grafik tren dari riwayat nilai.",
-  status: "Indikator status on/off dengan label.",
-  text: "Teks statis atau dinamis berbasis binding.",
-  switch: "Sakelar interaktif yang menulis ke source.",
-  slider: "Slider interaktif yang menulis ke source.",
 };
 
 const PROP_DESCRIPTIONS: Record<string, string> = {
@@ -35,11 +30,6 @@ const PROP_DESCRIPTIONS: Record<string, string> = {
   min: "Batas bawah rentang.",
   max: "Batas atas rentang.",
   points: "Jumlah titik riwayat yang ditampilkan.",
-  on: "Teks saat nilai benar (on).",
-  off: "Teks saat nilai salah (off).",
-  content: "Isi teks yang ditampilkan.",
-  label: "Label kontrol.",
-  step: "Langkah kenaikan slider (harus > 0).",
 };
 
 function fieldToSchema(field: FieldSpec): JsonSchema {
@@ -164,9 +154,8 @@ const STEPS_SCHEMA: JsonSchema = {
   },
 };
 
-function propSchema(type: WidgetType, key: string, propType: string): JsonSchema {
+function propSchema(key: string, propType: string): JsonSchema {
   const schema: JsonSchema = { type: propType };
-  if (key === "step" && type === "slider") schema["exclusiveMinimum"] = 0;
   if (PROP_DESCRIPTIONS[key] !== undefined) {
     schema["description"] = PROP_DESCRIPTIONS[key];
   }
@@ -208,13 +197,13 @@ function buildWidgetSchema(type: WidgetType): JsonSchema {
   }
 
   for (const [key, propType] of Object.entries(spec.props)) {
-    properties[key] = propSchema(type, key, propType);
+    properties[key] = propSchema(key, propType);
   }
 
   properties["state"] = STATE_SCHEMA;
   properties["steps"] = STEPS_SCHEMA;
 
-  const schema: JsonSchema = {
+  return {
     type: "object",
     description: WIDGET_DESCRIPTIONS[type],
     additionalProperties: false,
@@ -222,12 +211,6 @@ function buildWidgetSchema(type: WidgetType): JsonSchema {
     properties,
     allOf: [{ not: { required: ["state", "steps"] } }],
   };
-
-  if (type === "text") {
-    schema["anyOf"] = [{ required: ["content"] }, { required: ["bind"] }];
-  }
-
-  return schema;
 }
 
 /** Bangun JSON Schema draft-07 untuk file `*.maera` dari spesifikasi core. */

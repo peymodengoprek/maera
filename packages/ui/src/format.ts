@@ -14,28 +14,6 @@ export function formatValue(v: unknown, decimals?: number): string {
   return String(v);
 }
 
-/** Posisi nilai dalam rentang [min, max] sebagai 0..1. Nilai bukan angka -> 0. */
-export function ratio(v: unknown, min: number, max: number): number {
-  if (typeof v !== "number" || !Number.isFinite(v)) return 0;
-  if (max <= min) return v >= max ? 1 : 0;
-  return Math.min(1, Math.max(0, (v - min) / (max - min)));
-}
-
-const TRUE_WORDS = new Set(["true", "on", "1", "yes"]);
-const FALSE_WORDS = new Set(["false", "off", "0", "no", ""]);
-
-/** Ubah nilai apa pun menjadi hidup/mati (angka: `!== 0`). `null` berarti tidak diketahui. */
-export function toBool(v: unknown): boolean | null {
-  if (typeof v === "boolean") return v;
-  if (typeof v === "number") return Number.isFinite(v) ? v !== 0 : null;
-  if (typeof v === "string") {
-    const k = v.trim().toLowerCase();
-    if (TRUE_WORDS.has(k)) return true;
-    if (FALSE_WORDS.has(k)) return false;
-  }
-  return null;
-}
-
 export interface ChartOptions {
   /** Batas sumbu Y; default mengikuti data */
   min?: number | undefined;

@@ -4,4 +4,4 @@ export { createDiagnosticsView } from "./diagnostics.js";
 export type { DiagnosticsView, DiagnosticsViewOptions } from "./diagnostics.js";
 export { registerWidget } from "./widgets.js";
 export type { WidgetContext, WidgetRenderer } from "./widgets.js";
-export { formatValue, ratio, toBool, chartPath } from "./format.js";
+export { formatValue, chartPath } from "./format.js";

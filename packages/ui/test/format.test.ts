@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatValue, ratio, toBool, chartPath, EMPTY } from "../src/format.js";
+import { formatValue, chartPath, EMPTY } from "../src/format.js";
 
 test("formatValue", () => {
   assert.equal(formatValue(undefined), EMPTY);
@@ -12,26 +12,6 @@ test("formatValue", () => {
   assert.equal(formatValue(24, 2), "24.00");
   assert.equal(formatValue(true), "true");
   assert.equal(formatValue("ON"), "ON");
-});
-
-test("ratio", () => {
-  assert.equal(ratio(25, 0, 50), 0.5);
-  assert.equal(ratio(-10, 0, 50), 0);
-  assert.equal(ratio(999, 0, 50), 1);
-  assert.equal(ratio(undefined, 0, 50), 0);
-  assert.equal(ratio("x", 0, 50), 0);
-  assert.equal(ratio(5, 10, 10), 0);
-});
-
-test("toBool", () => {
-  assert.equal(toBool(undefined), null);
-  assert.equal(toBool(true), true);
-  assert.equal(toBool(0), false);
-  assert.equal(toBool(5), true);
-  assert.equal(toBool("ON"), true);
-  assert.equal(toBool("off"), false);
-  assert.equal(toBool("???"), null);
-  assert.equal(toBool(NaN), null);
 });
 
 test("chartPath", () => {

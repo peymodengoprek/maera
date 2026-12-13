@@ -87,12 +87,16 @@ app:
   title: Server Room Overview
   theme: dark
 
+sources:
+  room:
+    type: mock
+
 widgets:
-  - type: text
-    title: System Notice
-    content: All monitoring nodes are online.
+  - type: chart
+    title: Temperature Trend
+    bind: room.temperature
     cols: 12
-    rows: 1
+    rows: 2
 ```
 
 ---
@@ -137,7 +141,7 @@ widgets:
 
 ### `rest`
 
-Polls a JSON HTTP endpoint via `GET` and supports two-way writes for `switch` and `slider` controls.
+Polls a JSON HTTP endpoint via `GET`. Write endpoints (`write_url`, `write_method`) are available to the Store write API.
 
 | Property | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
@@ -146,10 +150,10 @@ Polls a JSON HTTP endpoint via `GET` and supports two-way writes for `switch` an
 | `interval` | `number` | No | Polling interval in milliseconds. |
 | `path` | `string` | No | Dot-separated path to extract a nested object or value from the JSON response. |
 | `headers` | `object` | No | Key-value map of custom HTTP headers sent with requests. |
-| `write_url` | `string` | No | Target URL for control widget writes (falls back to `url` if omitted). |
+| `write_url` | `string` | No | Target URL for Store writes (falls back to `url` if omitted). |
 | `write_method` | `string` | No | HTTP method for writes (`POST`, `PUT`, `PATCH`; defaults to `POST`). |
 
-Write payload mapping is automatic: when a control widget binds to a specific property name other than `.value` (for example `bind: cpu_ctrl.target` or `bind: metrics_stream.paused`), the REST runner sends `{ "<property>": <value> }`. When bound to `.value`, it sends `{ "path": "value", "value": <value> }`.
+Write payload mapping is automatic: when the Store writes to a specific property name other than `.value` (for example `cpu_ctrl.target` or `metrics_stream.paused`), the REST runner sends `{ "<property>": <value> }`. When writing to `.value`, it sends `{ "path": "value", "value": <value> }`.
 
 ```yaml
 app:
@@ -166,14 +170,13 @@ sources:
     path: metrics.cpu
 
 widgets:
-  - type: slider
-    title: CPU Target (%)
-    bind: cpu_ctrl.target
+  - type: chart
+    title: CPU Load (%)
+    bind: cpu_ctrl.load
     min: 0
     max: 100
-    step: 5
     cols: 6
-    rows: 1
+    rows: 2
 ```
 
 ### `websocket`
@@ -207,14 +210,14 @@ widgets:
 
 ### `mqtt`
 
-Subscribes to an MQTT 3.1.1 broker over WebSocket (`ws://` or `wss://`) with automatic reconnection and QoS 0 publishing for control widgets.
+Subscribes to an MQTT 3.1.1 broker over WebSocket (`ws://` or `wss://`) with automatic reconnection and QoS 0 publishing for Store writes.
 
 | Property | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `type` | `"mqtt"` | Yes | Selects the MQTT-over-WebSocket source runner. |
 | `url` | `string` | Yes | Broker WebSocket URL (`ws://` or `wss://`). |
 | `topic` | `string` | Yes | Non-empty MQTT topic subscribed for incoming messages. |
-| `write_topic` | `string` | No | MQTT topic used when publishing control writes (falls back to `topic`). |
+| `write_topic` | `string` | No | MQTT topic used when publishing Store writes (falls back to `topic`). |
 | `path` | `string` | No | Dot-separated path to extract nested JSON fields from message payloads. |
 
 ```yaml
@@ -231,7 +234,7 @@ sources:
     path: payload
 
 widgets:
-  - type: gauge
+  - type: chart
     title: Line Pressure
     bind: line1_mqtt.pressure
     min: 0
@@ -255,7 +258,7 @@ Widgets are placed inside a fixed **12-column CSS Grid** (`grid-auto-flow: dense
 
 | Property | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `type` | `string` | Yes | One of `stat`, `gauge`, `chart`, `status`, `text`, `switch`, or `slider`. |
+| `type` | `string` | Yes | One of `stat` or `chart`. |
 | `title` | `string` | Yes | Card header title. |
 | `cols` | `number` | No | Horizontal column span (`1..12`, replaces legacy `span`). |
 | `rows` | `number` | No | Vertical row span (`1..6`, default `1`). |
@@ -266,19 +269,14 @@ Widgets are placed inside a fixed **12-column CSS Grid** (`grid-auto-flow: dense
 
 | Type | `bind` | Type-Specific Properties | Behavior & Adaptive Sizing |
 | :--- | :--- | :--- | :--- |
-| `stat` | Required | `unit` (`string`) | Displays primary metric value and active condition caption. |
-| `gauge` | Required | `min` (`number`), `max` (`number`), `unit` (`string`) | Radial arc gauge; compact mini-gauge at `rows: 1`, full-scale gauge at `rows >= 2`. |
-| `chart` | Required | `min` (`number`), `max` (`number`), `points` (`number`) | Real-time SVG line chart from store history; sparkline at `rows: 1`, full chart at `rows >= 2`. Line/area color adapts to active condition status. |
-| `status` | Required | — | Operational status card with indicator dot and label. |
-| `text` | Optional | `content` (`string`) | Displays static text, `{{value}}` interpolation when paired with `bind`, raw `bind` text when `content` is omitted, and internal SPA links `[Label](/route)`. At least one of `content` or `bind` is required. |
-| `switch` | Required | `label` (`string`) | Two-way boolean toggle with pending confirmation indicator and automatic revert on write error. |
-| `slider` | Required | `min` (`number`), `max` (`number`), `step` (`number`, `> 0`) | Two-way numeric range slider (`min < max`) with pending confirmation indicator. |
+| `stat` | Required | `unit` (`string`), `decimals` (`number`) | Displays primary metric value and active condition caption. |
+| `chart` | Required | `min` (`number`), `max` (`number`), `points` (`number`), `unit` (`string`) | Real-time SVG line chart from store history; sparkline at `rows: 1`, full chart at `rows >= 2`. Line/area color adapts to active condition status. |
 
 ---
 
 ## Conditions (`state` and `steps`)
 
-Both `state` and `steps` are supported on **all 7 widget types**, but **cannot be used together** on the same widget. Each matching branch applies `text` (caption) and `status` (`"ok" | "info" | "warning" | "danger"`) via the card's `data-status` attribute.
+Both `state` and `steps` are supported on **both widget types** (`stat` and `chart`), but **cannot be used together** on the same widget. Each matching branch applies `text` (caption) and `status` (`"ok" | "info" | "warning" | "danger"`) via the card's `data-status` attribute.
 
 ### Single threshold (`state`)
 
@@ -311,15 +309,18 @@ widgets:
         text: Normal
         status: ok
 
-  - type: status
-    title: Uplink Connection
-    bind: node.connected
+  - type: chart
+    title: Uplink Latency
+    bind: node.latency
     cols: 6
-    rows: 1
+    rows: 2
     state:
-      threshold: true
-      equal:
-        text: Online
+      threshold: 200
+      above:
+        text: Slow
+        status: warning
+      below:
+        text: Healthy
         status: ok
 ```
 
@@ -340,7 +341,7 @@ sources:
     type: mock
 
 widgets:
-  - type: gauge
+  - type: chart
     title: Bearing Temperature
     bind: turbine.bearing_temp
     min: 0
@@ -358,11 +359,11 @@ widgets:
       - text: Normal
         status: ok
 
-  - type: status
+  - type: stat
     title: Controller State
     bind: turbine.mode
     cols: 6
-    rows: 2
+    rows: 1
     steps:
       - at: "fault"
         text: Fault Detected
@@ -448,14 +449,13 @@ sources:
     interval: 2000
 
 widgets:
-  - type: gauge
+  - type: stat
     title: Air Temperature
     bind: climate.value
-    min: 15
-    max: 40
     unit: "°C"
+    decimals: 1
     cols: 4
-    rows: 2
+    rows: 1
     steps:
       - at: 32
         text: High Heat
@@ -483,30 +483,18 @@ widgets:
         text: Stable
         status: ok
 
-  - type: switch
-    title: Main Valve
-    label: Enable Irrigation
-    bind: irrigation.active
-    cols: 4
+  - type: stat
+    title: Irrigation Pressure
+    bind: irrigation.pressure
+    unit: bar
+    cols: 6
     rows: 1
-    state:
-      threshold: true
-      equal:
-        text: Irrigating
-        status: info
 
-  - type: slider
-    title: Target Flow Rate (%)
-    bind: irrigation.flow_target
+  - type: chart
+    title: Flow Rate (%)
+    bind: irrigation.flow_rate
     min: 0
     max: 100
-    step: 5
-    cols: 4
-    rows: 1
-
-  - type: text
-    title: Zone Navigation
-    content: "Inspect individual sensors on [Zone Sensors](/sensors)."
-    cols: 4
-    rows: 1
+    cols: 6
+    rows: 2
 ```

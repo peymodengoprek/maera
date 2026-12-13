@@ -29,22 +29,10 @@ export interface WidgetSpec {
 
 export const WIDGET_SPECS: Record<WidgetType, WidgetSpec> = {
   stat: { bind: "required", props: { unit: "string", decimals: "number" } },
-  gauge: {
-    bind: "required",
-    props: { min: "number", max: "number", unit: "string" },
-    rows: 2,
-  },
   chart: {
     bind: "required",
     props: { points: "number", unit: "string", min: "number", max: "number" },
     rows: 2,
-  },
-  status: { bind: "required", props: { on: "string", off: "string" } },
-  text: { bind: "optional", props: { content: "string" } },
-  switch: { bind: "required", props: { label: "string" } },
-  slider: {
-    bind: "required",
-    props: { min: "number", max: "number", step: "number" },
   },
 };
 
@@ -1119,23 +1107,6 @@ function validateWidgets(
       );
       ok = false;
     }
-    if (type === "slider" && isNum(props["step"]) && props["step"] <= 0) {
-      err(
-        "OUT_OF_RANGE",
-        [...base, "step"],
-        "'step' pada widget 'slider' harus lebih besar dari 0.",
-      );
-      ok = false;
-    }
-    if (type === "text" && w["content"] === undefined && w["bind"] === undefined) {
-      err(
-        "MISSING_FIELD",
-        [...base, "content"],
-        "Widget `text` butuh minimal salah satu: `content` atau `bind`.",
-      );
-      ok = false;
-    }
-
     const cond = parseConditional(w, base, err);
     if (!cond.ok) ok = false;
 

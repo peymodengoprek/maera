@@ -74,12 +74,16 @@ app:
   title: Server Room Control
   theme: dark
 
+sources:
+  room:
+    type: mock
+
 widgets:
-  - type: text
-    title: System status
-    content: All monitoring services are active.
+  - type: chart
+    title: Temperature trend
+    bind: room.temperature
     cols: 12
-    rows: 1
+    rows: 2
 ```
 
 ---
@@ -112,17 +116,15 @@ widgets:
 
 ### Type `rest`
 
-Polls an HTTP GET endpoint that returns JSON, and supports two-way writes for `switch` and `slider` widgets.
+Polls an HTTP GET endpoint that returns JSON. Write endpoints (`write_url`, `write_method`) are available to the Store write API.
 
 | Property       | Type       | Required | Description                                                              |
 | :------------- | :--------- | :------- | :----------------------------------------------------------------------- |
 | `type`         | `"rest"`   | Yes      | Declares an HTTP REST data source.                                       |
 | `url`          | `string`   | Yes      | Endpoint URL for reading JSON state.                                     |
 | `path`         | `string`   | No       | Dot-notation path to extract a nested property from the JSON response (e.g., `streams.metrics`). |
-| `write_url`    | `string`   | No       | Endpoint URL used when a control widget writes a new value.              |
+| `write_url`    | `string`   | No       | Endpoint URL used when the Store writes a new value.                     |
 | `write_method` | `string`   | No       | HTTP method for writes (e.g., `POST`, `PUT`, `PATCH`).                   |
-
-**Automatic write payload mapping:** when a control widget binds to a specific property other than `.value` (e.g., `bind: metrics_stream.paused`), the `rest` runner automatically sends a JSON object named after that property (`{"paused": true}`). When bound to `.value` or the root source, the payload is sent as `{"path": "...", "value": ...}`.
 
 ```yaml
 app:
@@ -138,12 +140,11 @@ sources:
     path: streams.metrics
 
 widgets:
-  - type: switch
-    title: Telemetry stream
-    label: Pause delivery
-    bind: metrics_stream.paused
+  - type: chart
+    title: Metric stream
+    bind: metrics_stream.load
     cols: 6
-    rows: 1
+    rows: 2
 ```
 
 ### Type `websocket`
@@ -199,7 +200,7 @@ sources:
     path: data
 
 widgets:
-  - type: gauge
+  - type: chart
     title: Pipe pressure
     bind: broker_line1.pressure
     min: 0
@@ -219,28 +220,23 @@ All widgets are placed inside a strict **12-column grid** with responsive dimens
 
 | Property | Type     | Description                                                                                      |
 | :------- | :------- | :----------------------------------------------------------------------------------------------- |
-| `type`   | `string` | Required. One of `stat`, `gauge`, `chart`, `status`, `text`, `switch`, or `slider`.             |
+| `type`   | `string` | Required. One of `stat` or `chart`.                                                              |
 | `title`  | `string` | Required. The widget card title.                                                                 |
 | `cols`   | `number` | Optional (1–12). Number of horizontal columns the widget spans (replaces `span`).               |
 | `rows`   | `number` | Optional. Number of vertical rows (`minmax(--m-row-height, auto)`).                             |
 | `state`  | `object` | Optional. Single-condition evaluation (`threshold`). Cannot be combined with `steps`.           |
 | `steps`  | `array`  | Optional. Multi-step condition evaluation (`at`). Cannot be combined with `state`.              |
 
-### The 7 widget types
+### The widget types
 
-| Type     | `bind`   | Specific properties  | Purpose                                                                                   |
-| :------- | :------- | :------------------- | :---------------------------------------------------------------------------------------- |
-| `stat`   | Required | `unit`               | Displays a primary metric value with a status label.                                      |
-| `gauge`  | Required | `min`, `max`, `unit` | Displays a radial arc indicator against a value range.                                    |
-| `chart`  | Required | —                    | Displays a time-series graph from the data history in the Store.                          |
-| `status` | Required | —                    | Displays an operational status indicator card.                                            |
-| `text`   | Optional | `content`            | Displays static text, `{{value}}` interpolation when `bind` is set, or SPA navigation links `[Label](/route)`. At least one of `content` or `bind` is required. |
-| `switch` | Required | `label`              | Two-way boolean toggle control with a pending-confirmation indicator.                     |
-| `slider` | Required | `min`, `max`, `step` | Two-way numeric slider control with a pending-confirmation indicator.                     |
+| Type    | `bind`   | Specific properties  | Purpose                                                          |
+| :------ | :------- | :------------------- | :--------------------------------------------------------------- |
+| `stat`  | Required | `unit`, `decimals`   | Displays a primary metric value with a status label.            |
+| `chart` | Required | `points`, `min`, `max`, `unit` | Displays a time-series graph from the data history in the Store. |
 
 ```yaml
 app:
-  title: All widget types
+  title: Widget types
   theme: dark
 
 sources:
@@ -255,47 +251,19 @@ widgets:
     cols: 3
     rows: 1
 
-  - type: gauge
+  - type: stat
     title: CPU load
     bind: device.cpu
-    min: 0
-    max: 100
     unit: "%"
+    decimals: 1
     cols: 3
-    rows: 2
-
-  - type: status
-    title: Node health
-    bind: device.health
-    cols: 3
-    rows: 1
-
-  - type: switch
-    title: Main relay
-    label: Enable output
-    bind: device.relay
-    cols: 3
-    rows: 1
-
-  - type: slider
-    title: Fan target
-    bind: device.fan_target
-    min: 0
-    max: 100
-    step: 5
-    cols: 6
-    rows: 1
-
-  - type: text
-    title: Live reading
-    content: "Current value: {{value}} — see [Sensor detail](/sensors)"
-    bind: device.voltage
-    cols: 6
     rows: 1
 
   - type: chart
     title: Temperature history
     bind: device.temperature
+    min: 0
+    max: 100
     cols: 12
     rows: 2
 ```
@@ -304,7 +272,7 @@ widgets:
 
 ## 6. Condition evaluation (`state:` and `steps:`)
 
-Both `state:` and `steps:` are supported on all 7 widget types, but they cannot be used together on the same widget. Each condition branch produces a `text` and a `status` value (`ok`, `info`, `warning`, or `danger`) that updates the card's appearance via the `data-status` attribute.
+Both `state:` and `steps:` are supported on both widget types (`stat` and `chart`), but they cannot be used together on the same widget. Each condition branch produces a `text` and a `status` value (`ok`, `info`, `warning`, or `danger`) that updates the card's appearance via the `data-status` attribute.
 
 ### Single condition (`state:`)
 
@@ -337,15 +305,18 @@ widgets:
         text: Normal
         status: ok
 
-  - type: status
-    title: Connection status
-    bind: sensor.connected
+  - type: chart
+    title: Connection history
+    bind: sensor.latency
     cols: 6
-    rows: 1
+    rows: 2
     state:
-      threshold: true
-      equal:
-        text: Connected
+      threshold: 200
+      above:
+        text: Slow
+        status: warning
+      below:
+        text: Healthy
         status: ok
 ```
 
@@ -366,7 +337,7 @@ sources:
     type: mock
 
 widgets:
-  - type: gauge
+  - type: chart
     title: Motor temperature
     bind: machine.motor_temp
     min: 0
@@ -384,11 +355,11 @@ widgets:
       - text: Safe
         status: ok
 
-  - type: status
+  - type: stat
     title: Operating mode
     bind: machine.mode
     cols: 6
-    rows: 2
+    rows: 1
     steps:
       - at: "fault"
         text: System fault
