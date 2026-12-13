@@ -1,0 +1,169 @@
+/**
+ * CSS komponen Maera. Semua warna, jarak inti, dan tipografi mengacu ke token
+ * di `tokens.ts`; tidak boleh ada literal warna di sini (dijaga style-guard).
+ */
+export const COMPONENT_CSS = `
+html,body{margin:0;padding:0;min-height:100%;background:var(--m-page-bg)}
+html:has(.maera[data-theme="dark"]),body:has(.maera[data-theme="dark"]){background:var(--m-page-bg-dark)}
+html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){background:var(--m-page-bg)}
+.maera{
+  container-type:inline-size;
+  box-sizing:border-box; min-height:100vh; min-height:100dvh; padding:var(--m-page-pad);
+  background:var(--m-bg); color:var(--m-text); font-family:var(--m-font);
+}
+.maera *,.maera *::before,.maera *::after{box-sizing:border-box}
+.maera-header{margin:0 0 var(--m-gap)}
+.maera-title{margin:0;font-size:var(--m-text-title);font-weight:650;letter-spacing:-.01em}
+.maera-grid{
+  display:grid;
+  grid-template-columns:repeat(var(--m-columns, 12), minmax(0, 1fr));
+  grid-auto-rows:minmax(var(--m-row-height, 110px), auto);
+  grid-auto-flow:row;
+  gap:var(--m-gap);
+}
+.maera-widget{
+  box-sizing:border-box;
+  height:100%;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  grid-column:span var(--m-cols, 3);
+  grid-row:span var(--m-rows, 1);
+  background:var(--m-surface);
+  border:1px solid var(--m-border);
+  border-radius:var(--m-radius);
+  padding:var(--m-widget-pad-y) var(--m-widget-pad-x);
+}
+.maera-widget-body{
+  display:flex;
+  flex-direction:column;
+  flex:1 1 auto;
+  min-height:0;
+  justify-content:center;
+}
+.maera-widget[data-status="ok"]{--m-status:var(--m-ok)}
+.maera-widget[data-status="info"]{--m-status:var(--m-info)}
+.maera-widget[data-status="warning"]{--m-status:var(--m-warning)}
+.maera-widget[data-status="danger"]{--m-status:var(--m-danger)}
+.maera-widget-title{margin:0 0 10px;font-size:var(--m-text-label);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--m-muted);flex:none}
+.maera-stat{display:flex;align-items:baseline;gap:6px}
+.maera-stat-value{font-size:clamp(1.6rem, 5cqi, 2.4rem);font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--m-status,var(--m-text));transition:color .3s}
+.maera-caption{margin-top:var(--m-space-sm);font-size:var(--m-text-caption);font-weight:600;color:var(--m-status,var(--m-muted))}
+.maera-caption:empty{display:none}
+.maera-stat-unit{font-size:var(--m-text-unit);color:var(--m-muted)}
+.maera-chart-body{position:relative;flex:1;min-height:0;width:100%}
+.maera-chart-svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.maera-chart-grid{stroke:var(--m-border);stroke-width:1;vector-effect:non-scaling-stroke}
+.maera-chart-area{fill:var(--m-status,var(--m-accent));opacity:.14;stroke:none}
+.maera-chart-line{fill:none;stroke:var(--m-status,var(--m-accent));stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.maera-chart-point[data-visible="false"]{display:none}
+.maera-chart-meta{display:flex;justify-content:space-between;gap:var(--m-space-md);margin-top:var(--m-space-sm);font-size:var(--m-text-label);color:var(--m-muted);font-variant-numeric:tabular-nums;flex:none}
+.maera-chart-now{color:var(--m-text);font-weight:600}
+.maera-unsupported{margin:0;color:var(--m-muted);font-size:var(--m-text-note);font-style:italic}
+.maera-widget[data-rows="1"] .maera-widget-body{gap:2px}
+.maera-widget[data-rows="1"] .maera-widget-title{margin-bottom:6px}
+.maera-widget[data-rows="1"] .maera-caption{margin-top:var(--m-space-xs);font-size:var(--m-text-caption-sm)}
+.maera-widget[data-rows="1"] .maera-chart-meta{margin-top:var(--m-space-xs)}
+.maera-widget:not([data-rows="1"]) .maera-widget-body{gap:clamp(8px, calc(var(--m-rows, 2) * 4px), 20px)}
+.maera-widget:not([data-rows="1"]) .maera-stat{justify-content:center}
+.maera-widget:not([data-rows="1"]) .maera-stat-value{font-size:clamp(2.2rem, calc(var(--m-rows, 2) * 0.9rem + 2cqi), 4rem)}
+.maera-widget:not([data-rows="1"]) .maera-caption{margin-top:clamp(8px, calc(var(--m-rows, 2) * 4px), 18px)}
+@container (max-width: 599px){
+  .maera-widget{grid-column:1/-1 !important;grid-row:auto !important}
+  .maera-chart-body{min-height:56px}
+  .maera{padding:var(--m-page-pad-narrow)}
+}
+@container (min-width: 600px) and (max-width: 959px){
+  .maera-widget{grid-column:span 6 !important}
+  .maera-widget[data-cols="7"],.maera-widget[data-cols="8"],.maera-widget[data-cols="9"],
+  .maera-widget[data-cols="10"],.maera-widget[data-cols="11"],.maera-widget[data-cols="12"]{
+    grid-column:span 12 !important;
+  }
+}
+.maera-visually-hidden{position:fixed;top:-9999px;opacity:0}
+.maera-diagnostics-overlay{
+  position:fixed;inset:0;z-index:2147483000;
+  display:flex;align-items:flex-start;justify-content:center;
+  padding:clamp(16px,4vw,40px);overflow:auto;
+  background:var(--m-diag-overlay-bg);color:var(--m-diag-text);
+  font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",Menlo,monospace;
+}
+.maera-diagnostics{
+  width:min(1040px,100%);background:var(--m-diag-surface);color:var(--m-diag-text);
+  border:1px solid var(--m-diag-border);border-radius:var(--m-radius);
+  box-shadow:var(--m-diag-shadow);overflow:hidden;
+}
+.maera-diagnostics-header{
+  display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:var(--m-space-lg);
+  padding:20px var(--m-space-xl);background:var(--m-diag-header-bg);border-bottom:1px solid var(--m-diag-border);
+}
+.maera-diagnostics-kicker{margin:0 0 4px;font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:var(--m-diag-muted)}
+.maera-diagnostics-title{margin:0;font-size:1.35rem;font-weight:700;color:var(--m-diag-danger-soft)}
+.maera-diagnostics-summary{margin:8px 0 0;font-size:.82rem;color:var(--m-diag-summary)}
+.maera-diagnostics-actions{display:flex;gap:var(--m-space-sm);flex-wrap:wrap}
+.maera-diagnostics-actions button{
+  font:inherit;font-size:.82rem;font-weight:700;border-radius:8px;
+  padding:8px 14px;cursor:pointer;border:1px solid transparent;
+}
+.maera-diagnostics-copy{background:var(--m-diag-copy-bg);color:var(--m-diag-copy-text);border-color:var(--m-diag-copy-border)}
+.maera-diagnostics-close{background:var(--m-diag-close-bg);color:var(--m-diag-surface);border-color:var(--m-diag-close-border)}
+.maera-diagnostics-actions button:hover{filter:brightness(1.08)}
+.maera-diagnostics-actions button:focus-visible{outline:3px solid var(--m-diag-accent);outline-offset:2px}
+.maera-diagnostics-copy[data-state="failed"]{background:var(--m-diag-danger-soft);color:var(--m-diag-failed-text)}
+.maera-diagnostics-body{
+  padding:20px var(--m-space-xl) var(--m-space-xl);display:flex;flex-direction:column;gap:18px;
+  max-height:calc(100vh - 220px);overflow:auto;
+}
+.maera-diagnostic{
+  background:var(--m-diag-card-bg);border:1px solid var(--m-diag-item-border);border-left:4px solid var(--m-diag-danger);
+  border-radius:10px;padding:var(--m-space-lg);
+}
+.maera-diagnostic-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:10px}
+.maera-diagnostic-code{
+  background:var(--m-diag-danger);color:var(--m-diag-code-text);border-radius:6px;padding:2px var(--m-space-sm);
+  font-size:.72rem;font-weight:800;letter-spacing:.04em;
+}
+.maera-diagnostic-location{font-size:.8rem;color:var(--m-diag-location);font-weight:700}
+.maera-diagnostic-path{font-size:.76rem;color:var(--m-diag-muted)}
+.maera-diagnostic-message{margin:0 0 var(--m-space-sm);font-size:.9rem;line-height:1.5;color:var(--m-diag-text)}
+.maera-diagnostic-suggestion{margin:0 0 var(--m-space-md);font-size:.84rem;color:var(--m-diag-suggestion)}
+.maera-diagnostic-suggestion code{background:var(--m-diag-suggestion-bg);color:var(--m-diag-suggestion-text);border-radius:4px;padding:1px 5px}
+.maera-code-frame{
+  margin:0;background:var(--m-diag-frame-bg);border:1px solid var(--m-diag-frame-border);border-radius:8px;
+  padding:var(--m-space-md) 14px;overflow:auto;font-size:.8rem;line-height:1.55;color:var(--m-diag-frame-text);
+}
+.maera-code-frame-body{font:inherit;white-space:pre;display:block}
+.maera-code-frame-line{display:block;padding:0 6px;border-left:2px solid transparent}
+.maera-code-frame-line[data-highlight="true"]{
+  background:var(--m-diag-highlight-bg);border-left-color:var(--m-diag-danger);color:var(--m-diag-highlight-text);font-weight:700;
+}
+.maera-code-frame-gutter{display:inline-block;width:2.5em;text-align:right;color:var(--m-diag-gutter);user-select:none}
+.maera-code-frame-line[data-highlight="true"] .maera-code-frame-gutter{color:var(--m-diag-gutter-active)}
+.maera-code-frame-caret{color:var(--m-diag-danger)}
+.maera-diagnostics-panel{
+  position:fixed;right:16px;bottom:16px;z-index:2147482000;
+  width:min(380px,calc(100vw - 32px));
+  background:var(--m-diag-surface);color:var(--m-diag-text);border:1px solid var(--m-diag-panel-border);border-radius:12px;
+  box-shadow:var(--m-diag-panel-shadow);overflow:hidden;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+.maera-diagnostics-panel-toggle{
+  display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;
+  background:var(--m-diag-toggle-bg);color:var(--m-diag-toggle-text);border:0;font:inherit;font-size:.85rem;
+  font-weight:700;text-align:left;cursor:pointer;
+}
+.maera-diagnostics-panel-toggle:focus-visible{outline:3px solid var(--m-diag-accent);outline-offset:-3px}
+.maera-diagnostics-panel-icon{
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  width:20px;height:20px;border-radius:50%;background:var(--m-diag-accent);color:var(--m-diag-accent-text);font-weight:900;
+}
+.maera-diagnostics-panel-list{list-style:none;margin:0;padding:0;max-height:40vh;overflow:auto}
+.maera-diagnostics-panel[data-open="false"] .maera-diagnostics-panel-list{display:none}
+.maera-diagnostics-panel-item{
+  display:flex;flex-wrap:wrap;gap:var(--m-space-sm);padding:10px 14px;
+  border-top:1px solid var(--m-diag-item-border);font-size:.8rem;
+}
+.maera-diagnostics-panel-item .maera-diagnostic-code{background:var(--m-diag-accent);color:var(--m-diag-accent-text)}
+.maera-diagnostics-panel-item[data-severity="info"] .maera-diagnostic-code{background:var(--m-diag-info);color:var(--m-diag-info-text)}
+`.trim();

@@ -338,7 +338,7 @@ widgets:
 
 test("CSS di styles.ts memuat aturan @container, grid-auto-rows: minmax(var(--m-row-height, 110px), auto), serta grid-auto-flow: row", () => {
   assert.match(CSS, /container-type:\s*inline-size/);
-  assert.match(CSS, /grid-template-columns:\s*repeat\(12,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(CSS, /grid-template-columns:\s*repeat\(var\(--m-columns,\s*12\),\s*minmax\(0,\s*1fr\)\)/);
   assert.match(CSS, /grid-auto-rows:\s*minmax\(var\(--m-row-height,\s*110px\),\s*auto\)/);
   assert.match(CSS, /grid-auto-flow:\s*row/);
   assert.match(CSS, /@container\s*\(max-width:\s*599px\)/);
