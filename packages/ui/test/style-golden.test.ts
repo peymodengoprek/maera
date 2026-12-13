@@ -146,6 +146,11 @@ const ALLOWED_NEW_RULES = new Set([
 ]);
 const ALLOWED_CHANGED: Record<string, Set<string>> = {
   ".maera-grid": new Set(["grid-template-columns:repeat(var(--m-columns, 12), minmax(0, 1fr))"]),
+  // `!important` dihapus: aturan container query kini menang karena urutan sumber.
+  "@container (max-width: 599px) > .maera-widget": new Set(["grid-column:1/-1", "grid-row:auto"]),
+  '@container (min-width: 600px) and (max-width: 959px) > .maera-widget': new Set(["grid-column:span 6"]),
+  '@container (min-width: 600px) and (max-width: 959px) > .maera-widget[data-cols="7"],.maera-widget[data-cols="8"],.maera-widget[data-cols="9"], .maera-widget[data-cols="10"],.maera-widget[data-cols="11"],.maera-widget[data-cols="12"]':
+    new Set(["grid-column:span 12"]),
 };
 const ALLOWED_ADDED: Record<string, Set<string>> = {
   ".maera-widget": new Set(["grid-column:span var(--m-cols, 3)"]),

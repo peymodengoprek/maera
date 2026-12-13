@@ -70,15 +70,15 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
 .maera-widget:not([data-rows="1"]) .maera-stat-value{font-size:clamp(2.2rem, calc(var(--m-rows, 2) * 0.9rem + 2cqi), 4rem)}
 .maera-widget:not([data-rows="1"]) .maera-caption{margin-top:clamp(8px, calc(var(--m-rows, 2) * 4px), 18px)}
 @container (max-width: 599px){
-  .maera-widget{grid-column:1/-1 !important;grid-row:auto !important}
+  .maera-widget{grid-column:1/-1;grid-row:auto}
   .maera-chart-body{min-height:56px}
   .maera{padding:var(--m-page-pad-narrow)}
 }
 @container (min-width: 600px) and (max-width: 959px){
-  .maera-widget{grid-column:span 6 !important}
+  .maera-widget{grid-column:span 6}
   .maera-widget[data-cols="7"],.maera-widget[data-cols="8"],.maera-widget[data-cols="9"],
   .maera-widget[data-cols="10"],.maera-widget[data-cols="11"],.maera-widget[data-cols="12"]{
-    grid-column:span 12 !important;
+    grid-column:span 12;
   }
 }
 .maera-visually-hidden{position:fixed;top:-9999px;opacity:0}
