@@ -60,7 +60,7 @@ export function mount(a: maeraAST | HTMLElement, b: HTMLElement | maeraAST, opts
     : 12;
 
   const grid = el(doc, "div", "maera-grid");
-  grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+  grid.style.setProperty("--m-columns", String(columns));
 
   const cleanups: Array<() => void> = [];
 
@@ -74,8 +74,6 @@ export function mount(a: maeraAST | HTMLElement, b: HTMLElement | maeraAST, opts
     card.dataset["rows"] = String(rows);
     card.style.setProperty("--m-cols", String(cols));
     card.style.setProperty("--m-rows", String(rows));
-    card.style.gridColumn = `span ${cols}`;
-    card.style.gridRow = `span ${rows}`;
     if (node.title) card.append(el(doc, "h2", "maera-widget-title", node.title));
 
     const body = el(doc, "div", "maera-widget-body");

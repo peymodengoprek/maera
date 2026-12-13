@@ -313,21 +313,40 @@ widgets:
   const statCard = container.querySelector<HTMLElement>('[data-type="stat"]')!;
   const chartCard = container.querySelector<HTMLElement>('[data-type="chart"]')!;
 
+  const grid = container.querySelector<HTMLElement>(".maera-grid")!;
+  assert.equal(grid.style.getPropertyValue("--m-columns"), "12");
+
   // Default rows: 1 pada stat (cols: 4)
-  assert.equal(statCard.style.gridColumn, "span 4");
-  assert.equal(statCard.style.gridRow, "span 1");
   assert.equal(statCard.style.getPropertyValue("--m-cols"), "4");
   assert.equal(statCard.style.getPropertyValue("--m-rows"), "1");
   assert.equal(statCard.dataset["cols"], "4");
   assert.equal(statCard.dataset["rows"], "1");
 
   // rows: 2 pada chart (cols: 8)
-  assert.equal(chartCard.style.gridColumn, "span 8");
-  assert.equal(chartCard.style.gridRow, "span 2");
   assert.equal(chartCard.style.getPropertyValue("--m-cols"), "8");
   assert.equal(chartCard.style.getPropertyValue("--m-rows"), "2");
   assert.equal(chartCard.dataset["cols"], "8");
   assert.equal(chartCard.dataset["rows"], "2");
+
+  handle.destroy();
+});
+
+test("data-cols 7..12 tetap di-set agar container query dapat menimpanya", () => {
+  const widths = [7, 8, 9, 10, 11, 12];
+  const widgets = widths.map((n) => `  - type: stat\n    bind: sensor.temp\n    cols: ${n}\n`).join("");
+  const res = compile(`app:\n  title: T\nsources:\n  sensor:\n    type: mock\nwidgets:\n${widgets}`);
+  assert.ok(res.ok, "YAML harus valid");
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  const handle = mount(res.ast, container, { store: createStore(), run: false });
+
+  for (const n of widths) {
+    const card = container.querySelector<HTMLElement>(`[data-cols="${n}"]`);
+    assert.ok(card, `kartu data-cols="${n}" harus ter-render`);
+    assert.equal(card.style.getPropertyValue("--m-cols"), String(n));
+    assert.match(CSS, new RegExp(`\\.maera-widget\\[data-cols="${n}"\\]`), `CSS harus punya aturan data-cols="${n}"`);
+  }
 
   handle.destroy();
 });
@@ -427,7 +446,7 @@ widgets:
     for (const rows of ["1", "2"]) {
       const card = container.querySelector<HTMLElement>(`[data-type="${type}"][data-rows="${rows}"]`);
       assert.ok(card, `${type} rows: ${rows} harus ter-render`);
-      assert.equal(card!.style.gridRow, `span ${rows}`);
+      assert.equal(card!.style.getPropertyValue("--m-rows"), rows);
       assert.equal(card!.dataset["rows"], rows);
       assert.equal(card!.querySelectorAll(".maera-unsupported").length, 0);
       assert.ok(card!.querySelector(selector), `${type} rows: ${rows} harus memiliki ${selector}`);
@@ -492,7 +511,12 @@ test("UI-24: renderer edge cases chart", () => {
     const chartSvg = container.querySelector<SVGElement>(".maera-chart-svg")!;
     const point = chartSvg.querySelector<SVGElement>("circle.maera-chart-point");
     assert.ok(point, "harus ada <circle> titik untuk 1 data");
-    assert.equal(point.getAttribute("display"), "inline", "display harus inline");
+    assert.equal(point.dataset["visible"], "true", "titik harus terlihat untuk 1 data");
+    assert.equal(
+      CSS.includes('.maera-chart-point[data-visible="false"]{display:none}'),
+      true,
+      "CSS harus menyembunyikan titik saat data-visible=false",
+    );
     const line = chartSvg.querySelector<SVGElement>(".maera-chart-line")!;
     assert.ok(!/NaN/.test(line.getAttribute("d") ?? ""));
     handle.destroy();

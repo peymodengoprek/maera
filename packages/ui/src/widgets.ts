@@ -90,7 +90,7 @@ registerWidget("chart", (ctx) => {
   const area = svg(doc, "path", { class: "maera-chart-area" });
   const line = svg(doc, "path", { class: "maera-chart-line" });
   const point = svg(doc, "circle", { cx: W / 2, cy: H / 2, r: 3, class: "maera-chart-point" });
-  point.setAttribute("display", "none");
+  point.dataset["visible"] = "false";
   root.append(area, line, point);
 
   const meta = el(doc, "div", "maera-chart-meta");
@@ -109,7 +109,7 @@ registerWidget("chart", (ctx) => {
     const g = chartPath(values, capacity, { min, max, width: W, height: H, pad: 4 });
     line.setAttribute("d", g?.line ?? "");
     area.setAttribute("d", g?.area ?? "");
-    point.setAttribute("display", values.length === 1 ? "inline" : "none");
+    point.dataset["visible"] = values.length === 1 ? "true" : "false";
 
     let lo = values[0];
     let hi = values[0];
