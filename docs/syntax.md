@@ -260,7 +260,7 @@ Widgets are placed inside a fixed **12-column CSS Grid** (`grid-auto-flow: dense
 | :--- | :--- | :--- | :--- |
 | `type` | `string` | Yes | One of `stat` or `chart`. |
 | `title` | `string` | Yes | Card header title. |
-| `cols` | `number` | No | Horizontal column span (`1..12`, replaces legacy `span`). |
+| `cols` | `number` | No | Horizontal column span (`1..12`, replaces legacy `span`). Defaults to `2` for `stat` and `3` for `chart`. |
 | `rows` | `number` | No | Vertical row span (`1..6`, default `1`). |
 | `state` | `object` | No | Single-threshold condition block. Cannot be combined with `steps`. |
 | `steps` | `array` | No | Multi-threshold condition list. Cannot be combined with `state`. |
@@ -269,7 +269,7 @@ Widgets are placed inside a fixed **12-column CSS Grid** (`grid-auto-flow: dense
 
 | Type | `bind` | Type-Specific Properties | Behavior & Adaptive Sizing |
 | :--- | :--- | :--- | :--- |
-| `stat` | Required | `unit` (`string`), `decimals` (`number`) | Displays primary metric value and active condition caption. |
+| `stat` | Required | `unit` (`string`), `decimals` (`number`), `default_value` (`string`, `number`, or `boolean`) | Displays primary metric value and active condition caption. `default_value` shows while the binding is empty (unit hidden); scalar values are stored as strings. |
 | `chart` | Required | `min` (`number`), `max` (`number`), `points` (`number`), `unit` (`string`) | Real-time SVG line chart from store history; sparkline at `rows: 1`, full chart at `rows >= 2`. Line/area color adapts to active condition status. |
 
 ---

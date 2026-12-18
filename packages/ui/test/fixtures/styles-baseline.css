@@ -52,10 +52,11 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
 .maera-widget[data-status="warning"]{--m-status:var(--m-warning)}
 .maera-widget[data-status="danger"]{--m-status:var(--m-danger)}
 .maera-widget-title{margin:0 0 10px;font-size:.8rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--m-muted);flex:none}
-.maera-stat{display:flex;align-items:baseline;gap:6px}
+.maera-stat{display:flex;align-items:baseline;justify-content:center;gap:6px}
 .maera-stat-value{font-size:clamp(1.6rem, 5cqi, 2.4rem);font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--m-status,var(--m-text));transition:color .3s}
 .maera-caption{margin-top:8px;font-size:.9rem;font-weight:600;color:var(--m-status,var(--m-muted))}
 .maera-caption:empty{display:none}
+.maera-widget[data-type="stat"] .maera-caption{text-align:center}
 .maera-stat-unit{font-size:1rem;color:var(--m-muted)}
 .maera-chart-body{position:relative;flex:1;min-height:0;width:100%}
 .maera-chart-svg{position:absolute;inset:0;width:100%;height:100%;display:block}

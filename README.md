@@ -222,7 +222,7 @@ All widgets are placed inside a strict **12-column grid** with responsive dimens
 | :------- | :------- | :----------------------------------------------------------------------------------------------- |
 | `type`   | `string` | Required. One of `stat` or `chart`.                                                              |
 | `title`  | `string` | Required. The widget card title.                                                                 |
-| `cols`   | `number` | Optional (1–12). Number of horizontal columns the widget spans (replaces `span`).               |
+| `cols`   | `number` | Optional (1–12). Number of horizontal columns the widget spans (replaces `span`). Defaults to `2` for `stat` and `3` for `chart`. |
 | `rows`   | `number` | Optional. Number of vertical rows (`minmax(--m-row-height, auto)`).                             |
 | `state`  | `object` | Optional. Single-condition evaluation (`threshold`). Cannot be combined with `steps`.           |
 | `steps`  | `array`  | Optional. Multi-step condition evaluation (`at`). Cannot be combined with `state`.              |
@@ -231,7 +231,7 @@ All widgets are placed inside a strict **12-column grid** with responsive dimens
 
 | Type    | `bind`   | Specific properties  | Purpose                                                          |
 | :------ | :------- | :------------------- | :--------------------------------------------------------------- |
-| `stat`  | Required | `unit`, `decimals`   | Displays a primary metric value with a status label.            |
+| `stat`  | Required | `unit`, `decimals`, `default_value` | Displays a primary metric value with a status label. `default_value` (string/number/boolean) shows while the binding is empty. |
 | `chart` | Required | `points`, `min`, `max`, `unit` | Displays a time-series graph from the data history in the Store. |
 
 ```yaml

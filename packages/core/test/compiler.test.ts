@@ -501,7 +501,7 @@ test("penerimaan dan default nilai cols (1..12) serta rows (1..6) di AST", () =>
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.equal(r.ast.app.columns, 12);
-  assert.equal(r.ast.widgets[0]!.cols, 3);
+  assert.equal(r.ast.widgets[0]!.cols, 2);
   assert.equal(r.ast.widgets[0]!.rows, 1);
 
   const custom = base("  - type: chart\n    bind: temp.value\n    cols: 8\n    rows: 2\n");
@@ -770,4 +770,32 @@ test("hardening: URL menolak CRLF/kontrol & kredensial, menerima host lokal/priv
   const wsBad = compile(ws("ws://localhost:9001/\r\n"));
   assert.equal(wsBad.ok, false);
   assert.equal(wsBad.errors[0]!.path, "sources.x.url");
+});
+
+test("stat default_value menerima string, number, boolean sebagai string dan menolak non-skalar", () => {
+  const okYaml = base(`  - type: stat
+    bind: temp.value
+    default_value: N/A
+  - type: stat
+    bind: temp.value
+    default_value: 0
+  - type: stat
+    bind: temp.value
+    default_value: false
+`);
+  const r = compile(okYaml);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.ast.widgets[0]!.props["default_value"], "N/A");
+  assert.equal(r.ast.widgets[1]!.props["default_value"], "0");
+  assert.equal(r.ast.widgets[2]!.props["default_value"], "false");
+
+  for (const invalid of ["{ a: 1 }", "[1, 2]", "null"]) {
+    const bad = compile(base(`  - type: stat\n    bind: temp.value\n    default_value: ${invalid}\n`));
+    assert.equal(bad.ok, false, invalid);
+    if (!bad.ok) {
+      assert.equal(bad.errors[0]!.code, "INVALID_TYPE", invalid);
+      assert.equal(bad.errors[0]!.path, "widgets[0].default_value", invalid);
+    }
+  }
 });

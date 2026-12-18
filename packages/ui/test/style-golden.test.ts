@@ -145,7 +145,8 @@ const ALLOWED_NEW_RULES = new Set([
   '.maera-chart-point[data-visible="false"]',
 ]);
 const ALLOWED_CHANGED: Record<string, Set<string>> = {
-  ".maera-grid": new Set(["grid-template-columns:repeat(var(--m-columns, 12), minmax(0, 1fr))"]),
+  ".maera-grid": new Set(["grid-template-columns:repeat(var(--m-columns, 12), minmax(0, 1fr))", "gap:var(--m-space-sm)"]),
+  ".maera-widget": new Set(["border-radius:0"]),
   // `!important` dihapus: aturan container query kini menang karena urutan sumber.
   "@container (max-width: 599px) > .maera-widget": new Set(["grid-column:1/-1", "grid-row:auto"]),
   '@container (min-width: 600px) and (max-width: 959px) > .maera-widget': new Set(["grid-column:span 6"]),

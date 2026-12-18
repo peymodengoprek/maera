@@ -84,16 +84,17 @@ test("generateSchema() valid sebagai JSON Schema dan sinkron dengan konstanta co
     assert.equal("span" in wProps, false, "span seharusnya tidak ada di widget schema");
     assert.ok("cols" in wProps, "cols seharusnya ada di widget schema");
     assert.ok("rows" in wProps, "rows seharusnya ada di widget schema");
+    const type = constOf(w);
     const cols = wProps["cols"] as Obj;
     assert.equal(cols["type"], "integer");
     assert.equal(cols["minimum"], 1);
     assert.equal(cols["maximum"], 12);
-    assert.equal(cols["default"], 3);
+    const expectedCols = type === "stat" ? 2 : 3;
+    assert.equal(cols["default"], expectedCols, `default cols untuk ${String(type)}`);
     const rows = wProps["rows"] as Obj;
     assert.equal(rows["type"], "integer");
     assert.equal(rows["minimum"], 1);
     assert.equal(rows["maximum"], 6);
-    const type = constOf(w);
     const expectedRows = type === "chart" ? 2 : 1;
     assert.equal(rows["default"], expectedRows, `default rows untuk ${String(type)}`);
   }

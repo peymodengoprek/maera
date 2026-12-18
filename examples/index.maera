@@ -43,6 +43,7 @@ widgets:
     bind: humidity.value
     unit: "%"
     decimals: 1
+    default_value: "--"
     cols: 4
     rows: 1
     state:

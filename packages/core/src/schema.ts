@@ -27,6 +27,7 @@ const WIDGET_DESCRIPTIONS: Record<WidgetType, string> = {
 const PROP_DESCRIPTIONS: Record<string, string> = {
   unit: "Satuan yang ditampilkan, mis. \"°C\".",
   decimals: "Jumlah angka desimal.",
+  default_value: "Nilai cadangan saat binding belum punya data.",
   min: "Batas bawah rentang.",
   max: "Batas atas rentang.",
   points: "Jumlah titik riwayat yang ditampilkan.",
@@ -155,7 +156,8 @@ const STEPS_SCHEMA: JsonSchema = {
 };
 
 function propSchema(key: string, propType: string): JsonSchema {
-  const schema: JsonSchema = { type: propType };
+  const type = propType === "scalar" ? ["string", "number", "boolean"] : propType;
+  const schema: JsonSchema = { type };
   if (PROP_DESCRIPTIONS[key] !== undefined) {
     schema["description"] = PROP_DESCRIPTIONS[key];
   }

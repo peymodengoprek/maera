@@ -647,3 +647,44 @@ test("UI-28: seluruh ekspor publik utama tersedia dari packages/ui/src/index.ts"
   assert.equal(typeof uiIndex.formatValue, "function");
   assert.equal(typeof uiIndex.chartPath, "function");
 });
+
+test("stat menampilkan default_value tanpa unit saat kosong lalu digantikan nilai asli", () => {
+  const yaml = `
+app:
+  title: Stat Default Value
+sources:
+  sensor:
+    type: mock
+widgets:
+  - type: stat
+    bind: sensor.temp
+    unit: "°C"
+    decimals: 1
+    default_value: "--"
+`;
+  const res = compile(yaml);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  const store = createStore();
+  const handle = mount(container, res.ast, { store, run: false });
+
+  const valueEl = container.querySelector<HTMLElement>(".maera-stat-value")!;
+  const unitEl = container.querySelector<HTMLElement>(".maera-stat-unit")!;
+  assert.equal(valueEl.textContent, "--");
+  assert.equal(unitEl.textContent, "");
+
+  store.set("sensor", { temp: 27.5 });
+  assert.equal(valueEl.textContent, "27.5");
+  assert.equal(unitEl.textContent, "°C");
+
+  store.set("sensor", { temp: null });
+  assert.equal(valueEl.textContent, "--");
+  assert.equal(unitEl.textContent, "");
+
+  assert.match(CSS, /\.maera-stat\{[^}]*justify-content:center/);
+  assert.match(CSS, /\.maera-widget\[data-type="stat"\] \.maera-caption\{text-align:center\}/);
+
+  handle.destroy();
+});

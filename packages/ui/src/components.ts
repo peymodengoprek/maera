@@ -19,7 +19,7 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
   grid-template-columns:repeat(var(--m-columns, 12), minmax(0, 1fr));
   grid-auto-rows:minmax(var(--m-row-height, 110px), auto);
   grid-auto-flow:row;
-  gap:var(--m-gap);
+  gap:var(--m-space-sm);
 }
 .maera-widget{
   box-sizing:border-box;
@@ -32,7 +32,7 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
   grid-row:span var(--m-rows, 1);
   background:var(--m-surface);
   border:1px solid var(--m-border);
-  border-radius:var(--m-radius);
+  border-radius:0;
   padding:var(--m-widget-pad-y) var(--m-widget-pad-x);
 }
 .maera-widget-body{
@@ -47,10 +47,11 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
 .maera-widget[data-status="warning"]{--m-status:var(--m-warning)}
 .maera-widget[data-status="danger"]{--m-status:var(--m-danger)}
 .maera-widget-title{margin:0 0 10px;font-size:var(--m-text-label);font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--m-muted);flex:none}
-.maera-stat{display:flex;align-items:baseline;gap:6px}
+.maera-stat{display:flex;align-items:baseline;justify-content:center;gap:6px}
 .maera-stat-value{font-size:clamp(1.6rem, 5cqi, 2.4rem);font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--m-status,var(--m-text));transition:color .3s}
 .maera-caption{margin-top:var(--m-space-sm);font-size:var(--m-text-caption);font-weight:600;color:var(--m-status,var(--m-muted))}
 .maera-caption:empty{display:none}
+.maera-widget[data-type="stat"] .maera-caption{text-align:center}
 .maera-stat-unit{font-size:var(--m-text-unit);color:var(--m-muted)}
 .maera-chart-body{position:relative;flex:1;min-height:0;width:100%}
 .maera-chart-svg{position:absolute;inset:0;width:100%;height:100%;display:block}

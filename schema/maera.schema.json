@@ -233,7 +233,7 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 12,
-                "default": 3,
+                "default": 2,
                 "description": "Lebar widget dalam kolom grid (1-12)."
               },
               "rows": {
@@ -255,6 +255,14 @@
               "decimals": {
                 "type": "number",
                 "description": "Jumlah angka desimal."
+              },
+              "default_value": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ],
+                "description": "Nilai cadangan saat binding belum punya data."
               },
               "state": {
                 "type": "object",

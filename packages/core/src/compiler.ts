@@ -22,13 +22,13 @@ import { STATUS_LEVELS } from "./conditions.js";
 /** Spesifikasi widget: apakah wajib `bind`, serta tipe properti tambahan. */
 export interface WidgetSpec {
   bind: "required" | "optional" | "none";
-  props: Record<string, "number" | "string" | "boolean">;
+  props: Record<string, "number" | "string" | "boolean" | "scalar">;
   cols?: number;
   rows?: number;
 }
 
 export const WIDGET_SPECS: Record<WidgetType, WidgetSpec> = {
-  stat: { bind: "required", props: { unit: "string", decimals: "number" } },
+  stat: { bind: "required", props: { unit: "string", decimals: "number", default_value: "scalar" }, cols: 2 },
   chart: {
     bind: "required",
     props: { points: "number", unit: "string", min: "number", max: "number" },
@@ -1084,7 +1084,18 @@ function validateWidgets(
     for (const [key, expected] of Object.entries(spec.props)) {
       const v = w[key];
       if (v === undefined) continue;
-      if (typeof v !== expected || (expected === "number" && !isNum(v))) {
+      if (expected === "scalar") {
+        if (typeof v === "string" || typeof v === "boolean" || isNum(v)) {
+          props[key] = String(v);
+        } else {
+          err(
+            "INVALID_TYPE",
+            [...base, key],
+            `'${key}' pada widget '${type}' harus bertipe string, number, atau boolean.`,
+          );
+          ok = false;
+        }
+      } else if (typeof v !== expected || (expected === "number" && !isNum(v))) {
         err(
           "INVALID_TYPE",
           [...base, key],

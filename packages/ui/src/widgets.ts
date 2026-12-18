@@ -65,10 +65,12 @@ registerWidget("stat", (ctx) => {
   wrap.append(value, unit);
   body.append(wrap, caption);
   const decimals = typeof node.props["decimals"] === "number" ? node.props["decimals"] : undefined;
+  const defaultValue = typeof node.props["default_value"] === "string" ? node.props["default_value"] : undefined;
 
   return follow(ctx, (v) => {
-    value.textContent = formatValue(v, decimals);
-    unit.textContent = v === undefined || v === null ? "" : unitOf(ctx);
+    const empty = v === undefined || v === null;
+    value.textContent = empty && defaultValue !== undefined ? defaultValue : formatValue(v, decimals);
+    unit.textContent = empty ? "" : unitOf(ctx);
   });
 });
 
