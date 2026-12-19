@@ -390,6 +390,10 @@ test("CSS @container mobile mempertahankan tinggi chart", () => {
     /\.maera-widget\[data-type="chart"\]\s*\{[^}]*grid-row:\s*span var\(--m-rows,\s*3\)/,
   );
   assert.doesNotMatch(mobile, /\.maera-chart-body\s*\{[^}]*min-height:\s*56px/);
+  assert.match(
+    mobile,
+    /\.maera-widget\[data-type="stat"\]\s*\{[^}]*grid-column:\s*span 6/,
+  );
 });
 
 test("CSS konten widget beradaptasi lewat atribut data-rows", () => {

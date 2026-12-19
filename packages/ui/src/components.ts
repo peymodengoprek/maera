@@ -122,6 +122,7 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
 @container (max-width: 599px){
   .maera-widget{grid-column:1/-1;grid-row:auto}
   .maera-widget[data-type="chart"]{grid-row:span var(--m-rows, 3)}
+  .maera-widget[data-type="stat"]{grid-column:span 6}
   .maera{padding:var(--m-page-pad-narrow)}
 }
 @container (min-width: 600px) and (max-width: 959px){
