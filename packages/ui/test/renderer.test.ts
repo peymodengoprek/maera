@@ -566,7 +566,7 @@ test("UI-24: renderer edge cases chart", () => {
     const { container } = setupDOM();
     const ast: maeraAST = {
       app: { title: "Test", theme: "light", columns: 12 },
-      sources: { dev: { type: "mock", interval: 1000, min: 0, max: 10, line: null } },
+      sources: { dev: { type: "mock", mode: "random", interval: 1000, min: 0, max: 10, line: null } },
       widgets: [
         {
           id: "w-chart-flat",
@@ -619,7 +619,7 @@ test("UI-28: widget tak dikenal merender .maera-unsupported dan error boundary m
 
   const ast = {
     app: { title: "Edge", theme: "light", columns: 12 },
-    sources: { dev: { type: "mock", interval: 1000, min: 0, max: 10, line: null } },
+    sources: { dev: { type: "mock", mode: "random", interval: 1000, min: 0, max: 10, line: null } },
     widgets: [
       { id: "w-unknown", type: "nonexistent-widget", cols: 4, rows: 1, props: {}, line: null },
       { id: "w-throws", type: "throwing-widget-test", cols: 4, rows: 1, props: {}, line: null },
@@ -1181,5 +1181,160 @@ test("chart multi-seri melepas semua subscription source saat destroy", () => {
   assert.equal(
     card.querySelector<HTMLElement>(".maera-chart-legend-value")?.textContent,
     legendBefore,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 10. Widget table
+// ---------------------------------------------------------------------------
+
+const tableYaml = `
+app:
+  title: Table
+sources:
+  metrics:
+    type: rest
+    url: http://localhost:8080/api/metrics
+widgets:
+  - type: table
+    bind: metrics.samples
+    columns:
+      - key: Time
+        label: Waktu
+      - key: instance
+      - key: Value
+        align: right
+        decimals: 3
+    limit: 2
+`;
+
+test("table merender array of objects dengan label default, align, decimals, dan limit", () => {
+  const res = compile(tableYaml);
+  assert.ok(res.ok, "YAML table harus valid");
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  const store = createStore();
+  const handle = mount(res.ast, container, { store, run: false });
+  store.set("metrics", {
+    samples: [
+      { Time: "t1", instance: "a", Value: 1.23456 },
+      { Time: "t2", instance: "b", Value: 2 },
+      { Time: "t3", instance: "c", Value: 3 },
+    ],
+  });
+
+  const card = container.querySelector<HTMLElement>('[data-type="table"]')!;
+  const headers = [...card.querySelectorAll("th")];
+  assert.deepEqual(headers.map((h) => h.textContent), ["Waktu", "instance", "Value"]);
+  assert.equal(headers[2]!.dataset["align"], "right");
+  assert.equal(headers[1]!.dataset["align"], undefined);
+
+  const rows = [...card.querySelectorAll("tbody tr")];
+  assert.equal(rows.length, 2, "limit memotong baris pertama menjadi 2");
+  const cells = [...rows[0]!.querySelectorAll("td")];
+  assert.deepEqual(cells.map((c) => c.textContent), ["t1", "a", "1.235"]);
+  assert.equal(cells[2]!.dataset["align"], "right");
+
+  handle.destroy();
+});
+
+test("table menampilkan empty untuk non-array dan sel kosong untuk baris non-objek", () => {
+  const res = compile(`
+app:
+  title: Table Empty
+sources:
+  metrics:
+    type: rest
+    url: http://localhost:8080/api/metrics
+widgets:
+  - type: table
+    bind: metrics.samples
+    columns:
+      - key: value
+  - type: table
+    bind: metrics.samples
+    columns:
+      - key: value
+    empty: Kosong
+`);
+  assert.ok(res.ok, "YAML table harus valid");
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  const store = createStore();
+  const handle = mount(res.ast, container, { store, run: false });
+  const cards = [...container.querySelectorAll<HTMLElement>('[data-type="table"]')];
+
+  store.set("metrics", { samples: {} });
+  assert.equal(
+    cards[0]!.querySelector("tbody tr.maera-table-empty td")?.textContent,
+    "Tidak ada data.",
+  );
+  assert.equal(
+    cards[1]!.querySelector("tbody tr.maera-table-empty td")?.textContent,
+    "Kosong",
+  );
+  const emptyCell = cards[0]!.querySelector<HTMLTableCellElement>(
+    "tbody tr.maera-table-empty td",
+  )!;
+  assert.equal(emptyCell.colSpan, 1);
+
+  store.set("metrics", { samples: [null, 42, { value: "ok" }] });
+  const rows = [...cards[0]!.querySelectorAll("tbody tr")];
+  assert.equal(rows.length, 3);
+  assert.deepEqual(
+    [...rows[0]!.querySelectorAll("td")].map((c) => c.textContent),
+    [""],
+  );
+  assert.deepEqual(
+    [...rows[1]!.querySelectorAll("td")].map((c) => c.textContent),
+    [""],
+  );
+  assert.deepEqual(
+    [...rows[2]!.querySelectorAll("td")].map((c) => c.textContent),
+    ["ok"],
+  );
+
+  handle.destroy();
+});
+
+test("CSS table: wrapper scroll, tabel penuh, dan header sticky memakai token", () => {
+  assert.match(CSS, /\.maera-table-wrap\{[^}]*overflow:auto/);
+  assert.match(CSS, /\.maera-table\{[^}]*width:100%/);
+  assert.match(CSS, /\.maera-table\{[^}]*border-collapse:collapse/);
+  const th = CSS.match(/\.maera-table th\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(th, /position:sticky/);
+  assert.match(th, /top:0/);
+  assert.match(th, /background:var\(--m-surface\)/);
+  assert.match(
+    CSS,
+    /\.maera-table th\[data-align="right"\],\.maera-table td\[data-align="right"\]\{text-align:right\}/,
+  );
+  assert.match(
+    CSS,
+    /\.maera-table th\[data-align="center"\],\.maera-table td\[data-align="center"\]\{text-align:center\}/,
+  );
+  assert.match(CSS, /\.maera-table-wrap\{[^}]*scrollbar-width:thin/);
+  assert.match(
+    CSS,
+    /\.maera-table-wrap\{[^}]*scrollbar-color:var\(--m-muted\) transparent/,
+  );
+  assert.match(
+    CSS,
+    /\.maera-table-wrap::-webkit-scrollbar-thumb\{background:var\(--m-muted\);border-radius:0\}/,
+  );
+  assert.match(
+    CSS,
+    /\.maera-table-wrap::-webkit-scrollbar-thumb:hover\{background:var\(--m-text\)\}/,
+  );
+  assert.match(CSS, /\.maera-table td\{overflow-wrap:anywhere\}/);
+  assert.match(
+    CSS,
+    /\.maera-table tbody tr:hover\{background:var\(--m-track\)\}/,
+  );
+  assert.match(
+    CSS,
+    /\.maera-widget\[data-type="table"\]\{height:calc\([^}]*var\(--m-rows, 2\)[^}]*\);overflow:hidden\}/,
   );
 });

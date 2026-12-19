@@ -60,6 +60,38 @@ test("mock source: emisi langsung, tetap dalam rentang, berhenti saat stop()", a
   assert.equal(store.history("t").length, n, "tidak boleh ada emisi setelah stop()");
 });
 
+test("mock static mengisi store sekali dan nilai tidak berubah", async () => {
+  const r = compile(`app:
+  title: T
+sources:
+  snapshot:
+    type: mock
+    mode: static
+    data:
+      samples:
+        - sensor: Suhu Udara
+          value: 27.4
+          unit: "°C"
+          status: Normal
+widgets: []
+`);
+  assert.ok(r.ok);
+  if (!r.ok) return;
+  const store = createStore();
+  const runner = startSources(r.ast, store);
+  const expected = [
+    { sensor: "Suhu Udara", value: 27.4, unit: "°C", status: "Normal" },
+  ];
+  assert.deepEqual(store.getBinding({ s: "snapshot", p: ["samples"] }), expected);
+  assert.equal(store.history("snapshot").length, 1);
+  await new Promise((res) => setTimeout(res, 160));
+  assert.equal(store.history("snapshot").length, 1);
+  assert.deepEqual(store.getBinding({ s: "snapshot", p: ["samples"] }), expected);
+  runner.stop();
+  await new Promise((res) => setTimeout(res, 60));
+  assert.equal(store.history("snapshot").length, 1);
+});
+
 test("rest source: ambil path, bungkus nilai primitif, lapor error, lanjut polling", async () => {  const r = compile("app:\n  title: T\nsources:\n  p:\n    type: rest\n    url: http://x/api\n    interval: 50\n    path: data.pump\nwidgets: []\n");
   assert.ok(r.ok);
   if (!r.ok) return;

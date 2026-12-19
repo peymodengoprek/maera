@@ -475,7 +475,7 @@ test("sourceSignature ignores key order and restarts source when config changes"
   const ast2 = {
     app: { title: "Page A2" },
     sources: {
-      dev: { max: 20, min: 10, interval: 50, type: "mock" },
+      dev: { mode: "random", max: 20, min: 10, interval: 50, type: "mock" },
     },
     widgets: [{ type: "stat", bind: "dev.value" }],
   };
@@ -483,7 +483,7 @@ test("sourceSignature ignores key order and restarts source when config changes"
   const ast3 = {
     app: { title: "Page A3" },
     sources: {
-      dev: { type: "mock", interval: 40, min: 100, max: 200 },
+      dev: { type: "mock", mode: "random", interval: 40, min: 100, max: 200 },
     },
     widgets: [{ type: "stat", bind: "dev.value" }],
   };

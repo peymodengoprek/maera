@@ -1,5 +1,7 @@
 import {
   evaluate,
+  readPath,
+  type ColumnNode,
   type Outcome,
   type SeriesNode,
   type Store,
@@ -635,4 +637,69 @@ registerWidget("chart", (ctx) => {
     chartBody.removeEventListener("pointermove", pointerMove);
     chartBody.removeEventListener("pointerleave", hideTooltip);
   };
+});
+
+registerWidget("table", (ctx) => {
+  const { doc, body, node } = ctx;
+  const columns: ColumnNode[] = node.columns ?? [];
+  const rawLimit = node.props["limit"];
+  const limit =
+    typeof rawLimit === "number" && Number.isInteger(rawLimit)
+      ? Math.max(1, Math.min(1000, rawLimit))
+      : 100;
+  const emptyText =
+    typeof node.props["empty"] === "string" ? node.props["empty"] : "Tidak ada data.";
+
+  const wrap = el(doc, "div", "maera-table-wrap");
+  const table = el(doc, "table", "maera-table");
+  const thead = el(doc, "thead");
+  const headRow = el(doc, "tr");
+  for (const col of columns) {
+    const th = el(doc, "th", undefined, col.label ?? col.key);
+    if (col.align === "right" || col.align === "center") th.dataset["align"] = col.align;
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const tbody = el(doc, "tbody");
+  table.append(thead, tbody);
+  wrap.append(table);
+  body.append(wrap);
+
+  const cellText = (row: unknown, col: ColumnNode): string => {
+    if (row === null || typeof row !== "object" || Array.isArray(row)) return "";
+    const value = readPath(row, col.key.split("."));
+    if (value === undefined || value === null) return "";
+    if (typeof value === "number" && col.decimals !== undefined) {
+      return formatValue(value, col.decimals);
+    }
+    if (typeof value === "object") {
+      try {
+        return JSON.stringify(value);
+      } catch {
+        return String(value);
+      }
+    }
+    return String(value);
+  };
+
+  return follow(ctx, (value) => {
+    tbody.replaceChildren();
+    if (!Array.isArray(value)) {
+      const tr = el(doc, "tr", "maera-table-empty");
+      const td = el(doc, "td", undefined, emptyText);
+      td.colSpan = Math.max(1, columns.length);
+      tr.append(td);
+      tbody.append(tr);
+      return;
+    }
+    for (const row of value.slice(0, limit)) {
+      const tr = el(doc, "tr");
+      for (const col of columns) {
+        const td = el(doc, "td", undefined, cellText(row, col));
+        if (col.align === "right" || col.align === "center") td.dataset["align"] = col.align;
+        tr.append(td);
+      }
+      tbody.append(tr);
+    }
+  });
 });

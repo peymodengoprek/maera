@@ -5,6 +5,7 @@
  */
 import {
   BINDING_PATTERN,
+  COLUMN_KEY_PATTERN,
   SOURCE_SPECS,
   WIDGET_SPECS,
   WIDGET_TYPES,
@@ -22,6 +23,7 @@ const SCHEMA_ID = "https://maera.dev/schema/maera.schema.json";
 const WIDGET_DESCRIPTIONS: Record<WidgetType, string> = {
   stat: "Angka besar dengan unit dan jumlah desimal.",
   chart: "Grafik tren dari riwayat nilai.",
+  table: "Tabel dari array of objects dengan kolom eksplisit.",
 };
 
 const PROP_DESCRIPTIONS: Record<string, string> = {
@@ -34,6 +36,10 @@ const PROP_DESCRIPTIONS: Record<string, string> = {
   points: "Jumlah titik riwayat yang ditampilkan.",
   bind: "Binding ke data source dengan format `<source>.<path>`.",
   label: "Label seri pada legend dan tooltip.",
+  limit: "Jumlah baris pertama yang ditampilkan (1-1000).",
+  empty: "Teks yang ditampilkan saat binding bukan array.",
+  key: "Jalur properti pada setiap baris, mis. `value` atau `metrics.value`.",
+  align: "Perataan kolom: left (default), right, atau center.",
 };
 
 function fieldToSchema(field: FieldSpec): JsonSchema {
@@ -79,13 +85,38 @@ function buildSourceSchema(type: SourceType): JsonSchema {
   for (const [key, field] of Object.entries(spec.fields)) {
     properties[key] = fieldToSchema(field);
   }
-  return {
+  const schema: JsonSchema = {
     type: "object",
     description: spec.description,
     additionalProperties: false,
     required: [...spec.required],
     properties,
   };
+  if (type === "mock") {
+    schema["allOf"] = [
+      {
+        if: {
+          properties: { mode: { const: "static" } },
+          required: ["mode"],
+        },
+        then: {
+          required: ["data"],
+          not: {
+            anyOf: [
+              { required: ["interval"] },
+              { required: ["min"] },
+              { required: ["max"] },
+              { required: ["unit"] },
+            ],
+          },
+        },
+        else: {
+          not: { required: ["data"] },
+        },
+      },
+    ];
+  }
+  return schema;
 }
 
 const OUTCOME_SCHEMA: JsonSchema = {
@@ -183,6 +214,39 @@ const SERIES_SCHEMA: JsonSchema = {
   },
 };
 
+const COLUMNS_SCHEMA: JsonSchema = {
+  type: "array",
+  description: "Daftar kolom tabel (minimal 1) dengan key eksplisit.",
+  minItems: 1,
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["key"],
+    properties: {
+      key: {
+        type: "string",
+        pattern: COLUMN_KEY_PATTERN,
+        description: PROP_DESCRIPTIONS["key"],
+      },
+      label: {
+        type: "string",
+        minLength: 1,
+        description: PROP_DESCRIPTIONS["label"],
+      },
+      align: {
+        enum: ["left", "right", "center"],
+        description: PROP_DESCRIPTIONS["align"],
+      },
+      decimals: {
+        type: "integer",
+        minimum: 0,
+        maximum: 20,
+        description: PROP_DESCRIPTIONS["decimals"],
+      },
+    },
+  },
+};
+
 function propSchema(key: string, propType: string): JsonSchema {
   const type = propType === "scalar" ? ["string", "number", "boolean"] : propType;
   const schema: JsonSchema = { type };
@@ -230,14 +294,31 @@ function buildWidgetSchema(type: WidgetType): JsonSchema {
     properties["series"] = SERIES_SCHEMA;
   }
 
+  if (type === "table") {
+    properties["columns"] = COLUMNS_SCHEMA;
+    required.push("columns");
+  }
+
   for (const [key, propType] of Object.entries(spec.props)) {
     properties[key] = propSchema(key, propType);
   }
 
-  properties["state"] = STATE_SCHEMA;
-  properties["steps"] = STEPS_SCHEMA;
+  if (type === "table") {
+    properties["limit"] = {
+      type: "integer",
+      minimum: 1,
+      maximum: 1000,
+      default: 100,
+      description: PROP_DESCRIPTIONS["limit"],
+    };
+  }
 
-  const allOf: JsonSchema[] = [{ not: { required: ["state", "steps"] } }];
+  const allOf: JsonSchema[] = [];
+  if (spec.conditions !== false) {
+    properties["state"] = STATE_SCHEMA;
+    properties["steps"] = STEPS_SCHEMA;
+    allOf.push({ not: { required: ["state", "steps"] } });
+  }
   if (type === "chart") {
     allOf.push({
       oneOf: [{ required: ["bind"] }, { required: ["series"] }],
@@ -253,14 +334,15 @@ function buildWidgetSchema(type: WidgetType): JsonSchema {
     });
   }
 
-  return {
+  const schema: JsonSchema = {
     type: "object",
     description: WIDGET_DESCRIPTIONS[type],
     additionalProperties: false,
     required,
     properties,
-    allOf,
   };
+  if (allOf.length > 0) schema["allOf"] = allOf;
+  return schema;
 }
 
 /** Bangun JSON Schema draft-07 untuk file `*.maera` dari spesifikasi core. */

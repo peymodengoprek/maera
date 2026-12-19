@@ -38,7 +38,7 @@
         "oneOf": [
           {
             "type": "object",
-            "description": "Nilai acak berkala untuk demo tanpa backend.",
+            "description": "Nilai acak berkala atau data statis untuk demo tanpa backend.",
             "additionalProperties": false,
             "required": [
               "type"
@@ -48,6 +48,15 @@
                 "type": "string",
                 "const": "mock",
                 "description": "Jenis source."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "random",
+                  "static"
+                ],
+                "description": "Mode source: random (default) atau static.",
+                "default": "random"
               },
               "interval": {
                 "type": "number",
@@ -68,8 +77,62 @@
               "unit": {
                 "type": "string",
                 "description": "Satuan nilai, mis. \"°C\"."
+              },
+              "data": {
+                "type": "object",
+                "description": "Data statis (wajib pada mode static)."
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "mode": {
+                      "const": "static"
+                    }
+                  },
+                  "required": [
+                    "mode"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "data"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "interval"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "min"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "max"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "unit"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "else": {
+                  "not": {
+                    "required": [
+                      "data"
+                    ]
+                  }
+                }
+              }
+            ]
           },
           {
             "type": "object",
@@ -887,6 +950,94 @@
                 }
               }
             ]
+          },
+          {
+            "type": "object",
+            "description": "Tabel dari array of objects dengan kolom eksplisit.",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "bind",
+              "columns"
+            ],
+            "properties": {
+              "type": {
+                "const": "table",
+                "description": "Widget table: Tabel dari array of objects dengan kolom eksplisit."
+              },
+              "title": {
+                "type": "string",
+                "description": "Judul widget (opsional)."
+              },
+              "cols": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 12,
+                "default": 6,
+                "description": "Lebar widget dalam kolom grid (1-12)."
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 6,
+                "default": 3,
+                "description": "Tinggi widget dalam baris grid (1-6)."
+              },
+              "bind": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][\\w-]*(\\.[A-Za-z_][\\w-]*)+$",
+                "description": "Binding ke data source dengan format `<source>.<path>`."
+              },
+              "columns": {
+                "type": "array",
+                "description": "Daftar kolom tabel (minimal 1) dengan key eksplisit.",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][\\w-]*(\\.[A-Za-z_][\\w-]*)*$",
+                      "description": "Jalur properti pada setiap baris, mis. `value` atau `metrics.value`."
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Label seri pada legend dan tooltip."
+                    },
+                    "align": {
+                      "enum": [
+                        "left",
+                        "right",
+                        "center"
+                      ],
+                      "description": "Perataan kolom: left (default), right, atau center."
+                    },
+                    "decimals": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 20,
+                      "description": "Jumlah angka desimal."
+                    }
+                  }
+                }
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000,
+                "default": 100,
+                "description": "Jumlah baris pertama yang ditampilkan (1-1000)."
+              },
+              "empty": {
+                "type": "string",
+                "description": "Teks yang ditampilkan saat binding bukan array."
+              }
+            }
           }
         ]
       }

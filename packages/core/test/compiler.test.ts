@@ -10,14 +10,18 @@ test("contoh index.maera terkompilasi tanpa error", () => {
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.equal(r.ast.app.title, "Greenhouse Monitor");
-  assert.deepEqual(Object.keys(r.ast.sources), ["temperature", "humidity"]);
-  assert.equal(r.ast.widgets.length, 3);
+  assert.deepEqual(Object.keys(r.ast.sources), ["temperature", "humidity", "metrics", "snapshot"]);
+  assert.equal(r.ast.widgets.length, 5);
   assert.deepEqual(r.ast.widgets[0]!.bind, { s: "temperature", p: ["value"] });
   assert.equal(r.ast.widgets[0]!.props["max"], 40);
   assert.equal(r.ast.widgets[0]!.id, "w0");
   assert.equal(r.ast.widgets[2]!.type, "chart");
   assert.equal(r.ast.widgets[2]!.series?.length, 2);
   assert.deepEqual(r.ast.widgets[2]!.bind, { s: "temperature", p: ["value"] });
+  assert.equal(r.ast.widgets[3]!.type, "table");
+  assert.equal(r.ast.widgets[3]!.columns?.length, 4);
+  assert.equal(r.ast.widgets[4]!.type, "table");
+  assert.deepEqual(r.ast.widgets[4]!.bind, { s: "snapshot", p: ["samples"] });
 });
 
 test("parseBinding", () => {
@@ -92,6 +96,89 @@ test("source rest butuh url http(s)", () => {
   assert.equal(r.ok, false);
   assert.equal(r.errors[0]!.path, "sources.x.url");
   assert.equal(r.errors[0]!.line, 6);
+});
+
+test("mock static valid: AST mode static dan data tanpa field random", () => {
+  const r = compile(`app:
+  title: T
+sources:
+  snapshot:
+    type: mock
+    mode: static
+    data:
+      samples:
+        - sensor: Suhu Udara
+          value: 27.4
+          unit: "°C"
+          status: Normal
+widgets: []
+`);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const s = r.ast.sources["snapshot"]!;
+  assert.equal(s.type, "mock");
+  if (s.type !== "mock") return;
+  assert.equal(s.mode, "static");
+  assert.deepEqual(s.data, {
+    samples: [{ sensor: "Suhu Udara", value: 27.4, unit: "°C", status: "Normal" }],
+  });
+  assert.equal("interval" in s, false);
+  assert.equal("min" in s, false);
+  assert.equal("max" in s, false);
+  assert.equal("unit" in s, false);
+});
+
+test("mock default mode random tetap jalan dengan default interval/min/max", () => {
+  const defaulted = compile("app:\n  title: T\nsources:\n  t:\n    type: mock\nwidgets: []\n");
+  assert.equal(defaulted.ok, true);
+  if (!defaulted.ok) return;
+  const s = defaulted.ast.sources["t"]!;
+  assert.equal(s.type, "mock");
+  if (s.type !== "mock") return;
+  assert.equal(s.mode, "random");
+  assert.equal(s.interval, 1000);
+  assert.equal(s.min, 0);
+  assert.equal(s.max, 100);
+
+  const explicit = compile(
+    "app:\n  title: T\nsources:\n  t:\n    type: mock\n    interval: 50\n    min: 10\n    max: 20\n    unit: C\nwidgets: []\n",
+  );
+  assert.equal(explicit.ok, true);
+  if (!explicit.ok) return;
+  const e = explicit.ast.sources["t"]!;
+  assert.equal(e.type, "mock");
+  if (e.type !== "mock") return;
+  assert.equal(e.mode, "random");
+  assert.equal(e.interval, 50);
+  assert.equal(e.min, 10);
+  assert.equal(e.max, 20);
+  assert.equal(e.unit, "C");
+});
+
+test("mock menolak campuran field dan nilai mode/data tidak valid", () => {
+  const mock = (extra: string) =>
+    `app:\n  title: T\nsources:\n  s:\n    type: mock\n${extra}widgets: []\n`;
+  const dataOnRandom = "    data:\n      value: 1\n";
+  const staticBase = "    mode: static\n    data:\n      value: 1\n";
+  const cases: Array<[string, string, string]> = [
+    ["data pada random default", dataOnRandom, "data"],
+    ["data pada random eksplisit", `    mode: random\n${dataOnRandom}`, "data"],
+    ["interval pada static", `${staticBase}    interval: 100\n`, "interval"],
+    ["min pada static", `${staticBase}    min: 0\n`, "min"],
+    ["max pada static", `${staticBase}    max: 10\n`, "max"],
+    ["unit pada static", `${staticBase}    unit: C\n`, "unit"],
+    ["data array", "    mode: static\n    data: [1, 2]\n", "data"],
+    ["data null", "    mode: static\n    data: null\n", "data"],
+    ["data hilang", "    mode: static\n", "data"],
+    ["mode tidak dikenal", "    mode: periodic\n", "mode"],
+  ];
+  for (const [label, extra, field] of cases) {
+    const r = compile(mock(extra));
+    assert.equal(r.ok, false, label);
+    const e = r.errors.find((x) => x.path === `sources.s.${field}`)!;
+    assert.ok(e, `${label}: ${JSON.stringify(r.errors)}`);
+    assert.equal(e.code, "INVALID_TYPE", label);
+  }
 });
 
 test("sequence sejajar dengan induk (tanpa indentasi) tetap terlacak", () => {
@@ -337,7 +424,7 @@ widgets: []
   const eMock = errors.find((e) => e.path === "sources.temp.intervall")!;
   assert.ok(eMock);
   assert.equal(eMock.line, 6);
-  assert.match(eMock.message, /type, interval, min, max, unit/);
+  assert.match(eMock.message, /type, mode, interval, min, max, unit, data/);
 
   const eRest = errors.find((e) => e.path === "sources.api.urll")!;
   assert.ok(eRest);
@@ -1002,4 +1089,132 @@ test("series dengan source tidak dikenal dilaporkan pada path seri", () => {
   const e = r.errors.find((x) => x.code === "UNKNOWN_SOURCE")!;
   assert.ok(e);
   assert.equal(e.path, "widgets[0].series[1].bind");
+});
+
+// ── table ──────────────────────────────────────────────────────────
+
+test("table valid: columns, limit, dan empty masuk AST dengan layout 6x3", () => {
+  const r = compile(
+    base(
+      `  - type: table
+    bind: temp.samples
+    columns:
+      - key: Time
+        label: Waktu
+      - key: instance
+      - key: Value
+        align: right
+        decimals: 3
+    limit: 20
+    empty: Kosong
+`,
+    ),
+  );
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const w = r.ast.widgets[0]!;
+  assert.equal(w.type, "table");
+  assert.equal(w.cols, 6);
+  assert.equal(w.rows, 3);
+  assert.deepEqual(w.bind, { s: "temp", p: ["samples"] });
+  assert.equal(w.props["limit"], 20);
+  assert.equal(w.props["empty"], "Kosong");
+  assert.deepEqual(w.columns, [
+    { key: "Time", label: "Waktu" },
+    { key: "instance" },
+    { key: "Value", align: "right", decimals: 3 },
+  ]);
+  assert.equal(w.conditional, undefined);
+});
+
+test("table wajib columns dan bind", () => {
+  const r = compile(base("  - type: table\n"));
+  assert.equal(r.ok, false);
+  const paths = r.errors.map((e) => `${e.code}:${e.path}`).sort();
+  assert.deepEqual(paths, [
+    "MISSING_FIELD:widgets[0].bind",
+    "MISSING_FIELD:widgets[0].columns",
+  ]);
+});
+
+test("table menolak key invalid/prototipe, align salah, decimals di luar 0..20, dan kunci asing", () => {
+  const r = compile(
+    base(
+      `  - type: table
+    bind: temp.samples
+    columns:
+      - key: "no dot."
+      - key: __proto__.value
+      - key: ok
+        align: tengah
+      - key: ok
+        decimals: 21
+      - key: ok
+        warna: merah
+`,
+    ),
+  );
+  assert.equal(r.ok, false);
+  const paths = r.errors.map((e) => `${e.code}:${e.path}`);
+  assert.ok(paths.includes("INVALID_TYPE:widgets[0].columns[0].key"));
+  assert.ok(paths.includes("INVALID_TYPE:widgets[0].columns[1].key"));
+  assert.ok(paths.includes("INVALID_TYPE:widgets[0].columns[2].align"));
+  assert.ok(paths.includes("OUT_OF_RANGE:widgets[0].columns[3].decimals"));
+  assert.ok(paths.includes("UNKNOWN_KEY:widgets[0].columns[4].warna"));
+});
+
+test("table: key duplikat tetap valid dengan warning DUPLICATE_KEY", () => {
+  const r = compile(
+    base(
+      `  - type: table
+    bind: temp.samples
+    columns:
+      - key: value
+      - key: value
+`,
+    ),
+  );
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.ast.widgets[0]!.columns?.length, 2);
+  const warning = r.warnings.find((w) => w.code === "DUPLICATE_KEY")!;
+  assert.ok(warning);
+  assert.equal(warning.severity, "warning");
+  assert.equal(warning.path, "widgets[0].columns[1].key");
+});
+
+test("table: limit 0, 1001, dan non-integer ditolak OUT_OF_RANGE", () => {
+  for (const limit of ["0", "1001", "2.5"]) {
+    const r = compile(
+      base(`  - type: table\n    bind: temp.samples\n    columns:\n      - key: value\n    limit: ${limit}\n`),
+    );
+    assert.equal(r.ok, false, limit);
+    const e = r.errors.find((x) => x.path === "widgets[0].limit")!;
+    assert.ok(e, limit);
+    assert.equal(e.code, "OUT_OF_RANGE", limit);
+  }
+});
+
+test("table menolak state dan steps sebagai UNKNOWN_KEY", () => {
+  for (const block of [
+    "    state:\n      threshold: 1\n      above: A\n",
+    "    steps:\n      - at: 1\n        text: A\n",
+  ]) {
+    const r = compile(
+      base(
+        `  - type: table
+    bind: temp.samples
+    columns:
+      - key: value
+` + block,
+      ),
+    );
+    assert.equal(r.ok, false, block);
+    assert.ok(
+      r.errors.some(
+        (e) => e.code === "UNKNOWN_KEY" && e.path.startsWith("widgets[0]."),
+      ),
+      block,
+    );
+  }
 });

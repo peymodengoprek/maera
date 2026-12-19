@@ -94,7 +94,19 @@ Defines named data sources that one or more widgets can bind to using the format
 
 ### Type `mock`
 
-Generates simulated telemetry data at regular intervals for rapid development and layout testing.
+Generates simulated telemetry data at regular intervals for rapid development and layout testing. With `mode: static`, it instead publishes a fixed object once.
+
+| Property   | Type                    | Required | Description                                                                 |
+| :--------- | :---------------------- | :------- | :-------------------------------------------------------------------------- |
+| `type`     | `"mock"`                | Yes      | Declares a mock data source.                                                |
+| `mode`     | `"random" \| "static"`  | No       | `random` (default) emits random values periodically; `static` publishes `data` once. |
+| `interval` | `number`                | No       | Update interval in milliseconds (minimum 50, default 1000). Only valid in `random` mode. |
+| `min`      | `number`                | No       | Minimum generated value (default 0). Only valid in `random` mode.           |
+| `max`      | `number`                | No       | Maximum generated value (default 100). Only valid in `random` mode.         |
+| `unit`     | `string`                | No       | Unit metadata for the simulated stream. Only valid in `random` mode.        |
+| `data`     | `object`                | In `static` mode | Static payload published once. Must be an object; forbidden in `random` mode. |
+
+Fields cannot be mixed: `data` is rejected in `random` mode, while `interval`, `min`, `max`, and `unit` are rejected in `static` mode.
 
 ```yaml
 app:
@@ -112,6 +124,41 @@ widgets:
     unit: "°C"
     cols: 6
     rows: 1
+```
+
+```yaml
+app:
+  title: Static snapshot
+  theme: light
+
+sources:
+  snapshot:
+    type: mock
+    mode: static
+    data:
+      samples:
+        - sensor: Suhu Udara
+          value: 27.4
+          unit: "°C"
+          status: Normal
+
+widgets:
+  - type: table
+    title: Ringkasan Sensor
+    bind: snapshot.samples
+    columns:
+      - key: sensor
+        label: Sensor
+      - key: value
+        label: Nilai
+        align: right
+        decimals: 1
+      - key: unit
+        label: Unit
+      - key: status
+        label: Status
+    cols: 12
+    rows: 3
 ```
 
 ### Type `rest`
@@ -220,7 +267,7 @@ All widgets are placed inside a strict **12-column grid** with responsive dimens
 
 | Property | Type     | Description                                                                                      |
 | :------- | :------- | :----------------------------------------------------------------------------------------------- |
-| `type`   | `string` | Required. One of `stat` or `chart`.                                                              |
+| `type`   | `string` | Required. One of `stat`, `chart`, or `table`.                                                    |
 | `title`  | `string` | Required. The widget card title.                                                                 |
 | `cols`   | `number` | Optional (1–12). Number of horizontal columns the widget spans (replaces `span`). Defaults to `2` for `stat` and `6` for `chart`. Charts below `6` are raised to `6` with a non-blocking warning. |
 | `rows`   | `number` | Optional. Number of vertical rows (`minmax(--m-row-height, auto)`). Defaults to `1`, or `3` for `chart`. Charts below `3` are raised to `3` with a non-blocking warning. |
@@ -233,6 +280,7 @@ All widgets are placed inside a strict **12-column grid** with responsive dimens
 | :------ | :------- | :------------------- | :--------------------------------------------------------------- |
 | `stat`  | Required | `unit`, `decimals`, `default_value` | Displays a primary metric value with a status label. `default_value` (string/number/boolean) shows while the binding is empty. |
 | `chart` | `bind` or `series` | `points`, `decimals`, `min`, `max`, `unit`, `series`, `y_label` | Displays a time-series graph from the data history in the Store. Without `min`/`max` the Y axis zooms to the active series; `min`/`max` lock the range. |
+| `table` | Required | `columns`, `limit`, `empty` | Renders an array of objects as a table with explicit columns. `state`/`steps` are not supported. |
 
 ```yaml
 app:
@@ -307,11 +355,48 @@ widgets:
     rows: 3
 ```
 
+### Table (`table`)
+
+A `table` renders an array of objects from `bind` with explicit `columns` (no auto-detection). It defaults to `cols: 6` and `rows: 3`. If the bound value is not an array, the `empty` message is shown; non-object rows render empty cells. `state`/`steps` are rejected for tables.
+
+| Property  | Type      | Required | Description                                                                                       |
+| :-------- | :-------- | :------- | :------------------------------------------------------------------------------------------------ |
+| `bind`    | `string`  | Yes      | Binding to an array of objects, e.g. `metrics.samples`.                                            |
+| `columns` | `array`   | Yes      | Non-empty list of columns. Each item has `key` (required, dot path allowed), plus optional `label`, `align` (`left`/`right`/`center`; default `left`), and `decimals` (integer `0..20`). Duplicate `key` values are allowed with a non-blocking `DUPLICATE_KEY` warning. |
+| `limit`   | `number`  | No       | Integer `1..1000`; shows the first N rows (default `100`).                                         |
+| `empty`   | `string`  | No       | Text shown when the bound value is not an array (default `"Tidak ada data."`).                     |
+
+```yaml
+app:
+  title: Metrics Table
+  theme: light
+
+sources:
+  metrics:
+    type: rest
+    url: http://localhost:8080/api/metrics
+
+widgets:
+  - type: table
+    title: Diameter error counters
+    bind: metrics.samples
+    columns:
+      - key: Time
+        label: Time
+      - key: instance
+      - key: job
+      - key: Value
+        align: right
+        decimals: 3
+    limit: 20
+    empty: Tidak ada data.
+```
+
 ---
 
 ## 6. Condition evaluation (`state:` and `steps:`)
 
-Both `state:` and `steps:` are supported on both widget types (`stat` and `chart`), but they cannot be used together on the same widget. On `chart`, conditions are rejected when `series` contains 2 items (only single-series charts support conditions). Each condition branch produces a `text` and a `status` value (`ok`, `info`, `warning`, or `danger`) that updates the card's appearance via the `data-status` attribute.
+Both `state:` and `steps:` are supported on `stat` and `chart`, but they cannot be used together on the same widget. They do not apply to `table` widgets and are rejected there (`UNKNOWN_KEY`, and absent from the JSON Schema). On `chart`, conditions are rejected when `series` contains 2 items (only single-series charts support conditions). Each condition branch produces a `text` and a `status` value (`ok`, `info`, `warning`, or `danger`) that updates the card's appearance via the `data-status` attribute.
 
 ### Single condition (`state:`)
 

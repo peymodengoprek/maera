@@ -1,5 +1,6 @@
 export {
   BINDING_PATTERN,
+  COLUMN_KEY_PATTERN,
   compile,
   MAX_YAML_CHARS,
   parseBinding,
@@ -35,6 +36,7 @@ export type { SourceRunner, SourceRunnerOptions } from "./sources.js";
 export type {
   AppNode,
   Binding,
+  ColumnNode,
   CompileError,
   CompileErrorCode,
   CompileResult,

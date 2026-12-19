@@ -95,9 +95,48 @@ test("generateSchema() valid sebagai JSON Schema dan sinkron dengan konstanta co
     assert.equal(rows["type"], "integer");
     assert.equal(rows["minimum"], 1);
     assert.equal(rows["maximum"], 6);
-    const expectedRows = type === "chart" ? 3 : 1;
+    const expectedRows = type === "chart" || type === "table" ? 3 : 1;
     assert.equal(rows["default"], expectedRows, `default rows untuk ${String(type)}`);
   }
+});
+
+test("schema table: columns dan limit, tanpa state/steps", () => {
+  const schema = generateSchema();
+  const table = widgetSchemas(schema).find((w) => constOf(w) === "table")!;
+  const props = table["properties"] as Obj;
+
+  assert.ok("columns" in props, "table harus punya columns");
+  const columns = props["columns"] as Obj;
+  assert.equal(columns["type"], "array");
+  assert.equal(columns["minItems"], 1);
+  const items = columns["items"] as Obj;
+  assert.equal(items["type"], "object");
+  assert.equal(items["additionalProperties"], false);
+  assert.deepEqual(items["required"], ["key"]);
+  const itemProps = items["properties"] as Obj;
+  assert.equal(
+    (itemProps["key"] as Obj)["pattern"],
+    "^[A-Za-z_][\\w-]*(\\.[A-Za-z_][\\w-]*)*$",
+  );
+  assert.deepEqual((itemProps["align"] as Obj)["enum"], ["left", "right", "center"]);
+  assert.equal((itemProps["decimals"] as Obj)["type"], "integer");
+  assert.equal((itemProps["decimals"] as Obj)["minimum"], 0);
+  assert.equal((itemProps["decimals"] as Obj)["maximum"], 20);
+
+  const limit = props["limit"] as Obj;
+  assert.equal(limit["type"], "integer");
+  assert.equal(limit["minimum"], 1);
+  assert.equal(limit["maximum"], 1000);
+  assert.equal(limit["default"], 100);
+
+  assert.equal("state" in props, false, "table tidak boleh punya state");
+  assert.equal("steps" in props, false, "table tidak boleh punya steps");
+
+  const required = table["required"] as string[];
+  assert.ok(required.includes("bind"));
+  assert.ok(required.includes("columns"));
+
+  assert.equal("allOf" in table, false, "table tidak punya allOf kondisi");
 });
 
 test("schema/maera.schema.json di repo sinkron dengan generateSchema()", () => {
@@ -301,6 +340,35 @@ ${seriesBlock}${cond}`;
     ),
     { compiled: true, schema: true },
   );
+});
+
+test("paritas: mock mode static/random dan larangan campur field", () => {
+  const mock = (body: string) =>
+    `app:
+  title: T
+sources:
+  s:
+    type: mock
+${body}widgets: []
+`;
+  const cases: Array<[string, string, boolean]> = [
+    ["random default", "", true],
+    ["random eksplisit", "    mode: random\n    interval: 1000\n    min: 1\n    max: 2\n    unit: C\n", true],
+    ["static valid", "    mode: static\n    data:\n      value: 1\n", true],
+    ["static data array", "    mode: static\n    data: [1, 2]\n", false],
+    ["static data null", "    mode: static\n    data: null\n", false],
+    ["static tanpa data", "    mode: static\n", false],
+    ["static dengan interval", "    mode: static\n    data:\n      value: 1\n    interval: 1000\n", false],
+    ["static dengan min", "    mode: static\n    data:\n      value: 1\n    min: 1\n", false],
+    ["static dengan max", "    mode: static\n    data:\n      value: 1\n    max: 2\n", false],
+    ["static dengan unit", "    mode: static\n    data:\n      value: 1\n    unit: C\n", false],
+    ["random dengan data", "    data:\n      value: 1\n", false],
+    ["random eksplisit dengan data", "    mode: random\n    data:\n      value: 1\n", false],
+    ["mode tidak dikenal", "    mode: periodic\n", false],
+  ];
+  for (const [label, body, ok] of cases) {
+    assert.deepEqual(parity(mock(body)), { compiled: ok, schema: ok }, label);
+  }
 });
 
 test("contoh dashboard di README.md dan docs/syntax.md valid (compile + JSON Schema)", () => {

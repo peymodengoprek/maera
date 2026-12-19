@@ -20,10 +20,12 @@ export interface AppNode {
 
 export interface MockSource {
   type: "mock";
+  mode: "random" | "static";
+  data?: SourceData;
   /** Interval emisi data dalam ms */
-  interval: number;
-  min: number;
-  max: number;
+  interval?: number;
+  min?: number;
+  max?: number;
   unit?: string;
   line: number | null;
 }
@@ -72,7 +74,7 @@ export interface MqttSource {
 
 export type SourceNode = MockSource | RestSource | WebSocketSource | MqttSource;
 
-export type WidgetType = "stat" | "chart";
+export type WidgetType = "stat" | "chart" | "table";
 
 export type StatusLevel = "ok" | "info" | "warning" | "danger";
 
@@ -104,12 +106,20 @@ export interface SeriesNode {
   label?: string;
 }
 
+export interface ColumnNode {
+  key: string;
+  label?: string;
+  align?: "left" | "right" | "center";
+  decimals?: number;
+}
+
 export interface WidgetNode {
   id: string;
   type: WidgetType;
   title?: string;
   bind?: Binding;
   series?: SeriesNode[];
+  columns?: ColumnNode[];
   cols: number;
   rows: number;
   props: Record<string, unknown>;
@@ -133,6 +143,7 @@ export type CompileErrorCode =
   | "OUT_OF_RANGE"
   | "INVALID_STATUS"
   | "DUPLICATE_STEP"
+  | "DUPLICATE_KEY"
   | "UNKNOWN_KEY"
   | "UNSUPPORTED";
 

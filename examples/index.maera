@@ -15,6 +15,26 @@ sources:
     min: 30
     max: 90
     unit: "%"
+  metrics:
+    type: rest
+    url: http://localhost:8080/api/metrics
+  snapshot:
+    type: mock
+    mode: static
+    data:
+      samples:
+        - sensor: Suhu Udara
+          value: 27.4
+          unit: "°C"
+          status: Normal
+        - sensor: Kelembapan Udara
+          value: 69.2
+          unit: "%"
+          status: Normal
+        - sensor: Kadar CO2
+          value: 680
+          unit: ppm
+          status: Optimal
 
 widgets:
   - type: chart
@@ -64,5 +84,38 @@ widgets:
     max: 100
     unit: "%"
     points: 60
+    cols: 12
+    rows: 3
+
+  - type: table
+    title: Metrik Terbaru
+    bind: metrics.samples
+    columns:
+      - key: Time
+        label: Waktu
+      - key: instance
+      - key: job
+      - key: Value
+        align: right
+        decimals: 3
+    limit: 20
+    cols: 6
+    rows: 3
+
+  - type: table
+    title: Referensi Sensor
+    bind: snapshot.samples
+    columns:
+      - key: sensor
+        label: Sensor
+      - key: value
+        label: Nilai
+        align: right
+        decimals: 1
+      - key: unit
+        label: Unit
+      - key: status
+        label: Status
+    limit: 10
     cols: 12
     rows: 3

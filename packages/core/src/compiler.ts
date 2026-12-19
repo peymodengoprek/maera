@@ -4,6 +4,7 @@ import { isUnsafePathSegment } from "./security.js";
 import type {
   AppNode,
   Binding,
+  ColumnNode,
   CompileError,
   CompileErrorCode,
   CompileResult,
@@ -26,6 +27,7 @@ export interface WidgetSpec {
   props: Record<string, "number" | "string" | "boolean" | "scalar">;
   cols?: number;
   rows?: number;
+  conditions?: boolean;
 }
 
 export const WIDGET_SPECS: Record<WidgetType, WidgetSpec> = {
@@ -42,6 +44,13 @@ export const WIDGET_SPECS: Record<WidgetType, WidgetSpec> = {
     },
     cols: 6,
     rows: 3,
+  },
+  table: {
+    bind: "required",
+    props: { limit: "number", empty: "string" },
+    cols: 6,
+    rows: 3,
+    conditions: false,
   },
 };
 
@@ -99,9 +108,15 @@ function isValidSourceUrl(raw: string, protocols: Set<string>): boolean {
 /** Spesifikasi source: satu sumber kebenaran untuk kunci, tipe, dan aturan wajib. */
 export const SOURCE_SPECS: Record<SourceType, SourceSpec> = {
   mock: {
-    description: "Nilai acak berkala untuk demo tanpa backend.",
+    description: "Nilai acak berkala atau data statis untuk demo tanpa backend.",
     fields: {
       type: { type: "string", const: "mock", description: "Jenis source." },
+      mode: {
+        type: "string",
+        enum: ["random", "static"],
+        default: "random",
+        description: "Mode source: random (default) atau static.",
+      },
       interval: {
         type: "number",
         minimum: 50,
@@ -111,6 +126,10 @@ export const SOURCE_SPECS: Record<SourceType, SourceSpec> = {
       min: { type: "number", default: 0, description: "Nilai minimum acak." },
       max: { type: "number", default: 100, description: "Nilai maksimum acak." },
       unit: { type: "string", description: "Satuan nilai, mis. \"°C\"." },
+      data: {
+        type: "object",
+        description: "Data statis (wajib pada mode static).",
+      },
     },
     required: ["type"],
   },
@@ -231,9 +250,11 @@ const SOURCE_MQTT_KEYS = sourceKeys("mqtt");
 const WIDGET_ALLOWED_KEYS: Record<WidgetType, Set<string>> = Object.fromEntries(
   (Object.keys(WIDGET_SPECS) as WidgetType[]).map((type) => {
     const spec = WIDGET_SPECS[type];
-    const keys = ["type", "title", "cols", "rows", "state", "steps"];
+    const keys = ["type", "title", "cols", "rows"];
+    if (spec.conditions !== false) keys.push("state", "steps");
     if (spec.bind !== "none") keys.push("bind");
     if (type === "chart") keys.push("series");
+    if (type === "table") keys.push("columns");
     keys.push(...Object.keys(spec.props));
     return [type, new Set(keys)];
   }),
@@ -243,6 +264,11 @@ const BINDING_RE = /^[A-Za-z_][\w-]*(\.[A-Za-z_][\w-]*)+$/;
 
 /** Pola teks binding `<source>.<path>` untuk validasi dan autocomplete editor. */
 export const BINDING_PATTERN = BINDING_RE.source;
+
+const COLUMN_KEY_RE = /^[A-Za-z_][\w-]*(\.[A-Za-z_][\w-]*)*$/;
+
+/** Pola teks `key` kolom tabel untuk validasi dan autocomplete editor. */
+export const COLUMN_KEY_PATTERN = COLUMN_KEY_RE.source;
 
 type Obj = Record<string, unknown>;
 
@@ -732,7 +758,7 @@ function validateSources(
             : SOURCE_MQTT_KEYS;
     let ok = unknownKeys(def, allowed, base, err);
 
-    if (type === "mock" || type === "rest") {
+    if (type === "rest") {
       const interval = def["interval"];
       if (interval !== undefined && (!isNum(interval) || interval < 50)) {
         err(
@@ -774,6 +800,61 @@ function validateSources(
     }
 
     if (type === "mock") {
+      const mode = def["mode"] ?? "random";
+      if (mode !== "random" && mode !== "static") {
+        err(
+          "INVALID_TYPE",
+          [...base, "mode"],
+          '`mode` harus "random" atau "static".',
+        );
+        continue;
+      }
+      if (mode === "static") {
+        for (const key of ["interval", "min", "max", "unit"]) {
+          if (def[key] !== undefined) {
+            err(
+              "INVALID_TYPE",
+              [...base, key],
+              `'${key}' tidak boleh dipakai saat mode static.`,
+            );
+            ok = false;
+          }
+        }
+        const data = def["data"];
+        if (!isObj(data)) {
+          err(
+            "INVALID_TYPE",
+            [...base, "data"],
+            "`data` wajib berupa objek pada mode static.",
+          );
+          ok = false;
+        }
+        if (!ok) continue;
+        out[name] = {
+          type: "mock",
+          mode: "static",
+          data: data as Obj,
+          line,
+        };
+        continue;
+      }
+      const interval = def["interval"];
+      if (interval !== undefined && (!isNum(interval) || interval < 50)) {
+        err(
+          "OUT_OF_RANGE",
+          [...base, "interval"],
+          `'interval' harus angka ≥ 50 (ms).`,
+        );
+        ok = false;
+      }
+      if (def["data"] !== undefined) {
+        err(
+          "INVALID_TYPE",
+          [...base, "data"],
+          "`data` hanya boleh dipakai saat mode static.",
+        );
+        ok = false;
+      }
       const min = def["min"] ?? 0;
       const max = def["max"] ?? 100;
       if (!isNum(min) || !isNum(max)) {
@@ -800,6 +881,7 @@ function validateSources(
       if (!ok) continue;
       out[name] = {
         type: "mock",
+        mode: "random",
         interval: (def["interval"] as number | undefined) ?? 1000,
         min,
         max,
@@ -1099,8 +1181,10 @@ function validateWidgets(
     ctx.group = "widget";
     let bind: Binding | undefined;
     let series: SeriesNode[] = [];
+    let columns: ColumnNode[] = [];
     const bindRaw = w["bind"];
     const seriesRaw = type === "chart" ? w["series"] : undefined;
+    const columnsRaw = type === "table" ? w["columns"] : undefined;
     if (bindRaw !== undefined && seriesRaw !== undefined) {
       err(
         "INVALID_TYPE",
@@ -1117,6 +1201,18 @@ function validateWidgets(
       } else {
         ok = false;
       }
+    }
+    if (columnsRaw !== undefined) {
+      const parsed = parseColumns(columnsRaw, [...base, "columns"], err, warn);
+      columns = parsed.nodes;
+      if (!parsed.ok) ok = false;
+    } else if (type === "table") {
+      err(
+        "MISSING_FIELD",
+        [...base, "columns"],
+        "Widget 'table' wajib punya `columns` (minimal 1 kolom).",
+      );
+      ok = false;
     }
     if (bindRaw !== undefined) {
       if (spec.bind === "none") {
@@ -1183,7 +1279,19 @@ function validateWidgets(
       );
       ok = false;
     }
-    const cond = parseConditional(w, base, err);
+    if (props["limit"] !== undefined) {
+      const limit = props["limit"];
+      if (!isNum(limit) || !Number.isInteger(limit) || limit < 1 || limit > 1000) {
+        err(
+          "OUT_OF_RANGE",
+          [...base, "limit"],
+          "'limit' harus bilangan bulat 1–1000.",
+        );
+        ok = false;
+      }
+    }
+    const cond: { ok: boolean; value?: Conditional } =
+      spec.conditions === false ? { ok: true } : parseConditional(w, base, err);
     if (!cond.ok) ok = false;
     if (series.length > 1 && cond.value) {
       err(
@@ -1201,6 +1309,7 @@ function validateWidgets(
       ...(typeof title === "string" ? { title } : {}),
       ...(bind ? { bind } : {}),
       ...(series.length > 0 ? { series } : {}),
+      ...(columns.length > 0 ? { columns } : {}),
       cols: cols as number,
       rows: rows as number,
       props,
@@ -1285,6 +1394,129 @@ function parseSeries(
         seen.add(key);
       }
       nodes.push({ bind, ...(label !== undefined ? { label } : {}) });
+    }
+  });
+  return { ok, nodes };
+}
+
+const COLUMNS_KEYS = new Set(["key", "label", "align", "decimals"]);
+const COLUMN_ALIGNS = ["left", "right", "center"] as const;
+
+function parseColumns(
+  raw: unknown,
+  path: PathSeg[],
+  err: ErrFn,
+  warn: WarnFn,
+): { ok: boolean; nodes: ColumnNode[] } {
+  if (!Array.isArray(raw)) {
+    err("INVALID_TYPE", path, "`columns` harus berupa daftar kolom.");
+    return { ok: false, nodes: [] };
+  }
+  let ok = true;
+  if (raw.length < 1) {
+    err("OUT_OF_RANGE", path, "'columns' harus berisi minimal 1 kolom.");
+    ok = false;
+  }
+  const nodes: ColumnNode[] = [];
+  const seen = new Set<string>();
+  raw.forEach((item, i) => {
+    const p: PathSeg[] = [...path, i];
+    if (!isObj(item)) {
+      err("INVALID_TYPE", p, "Setiap kolom harus berupa objek: key, label, align, decimals.");
+      ok = false;
+      return;
+    }
+    if (!unknownKeys(item, COLUMNS_KEYS, p, err)) ok = false;
+
+    const keyRaw = item["key"];
+    let key: string | undefined;
+    if (keyRaw === undefined) {
+      err("MISSING_FIELD", [...p, "key"], "Setiap kolom wajib punya `key`.");
+      ok = false;
+    } else if (
+      typeof keyRaw !== "string" ||
+      !COLUMN_KEY_RE.test(keyRaw) ||
+      keyRaw.split(".").some(isUnsafePathSegment)
+    ) {
+      err(
+        "INVALID_TYPE",
+        [...p, "key"],
+        `Key kolom '${String(keyRaw)}' tidak valid. Gunakan format \`properti\` atau \`induk.properti\`.`,
+      );
+      ok = false;
+    } else {
+      key = keyRaw;
+    }
+
+    const labelRaw = item["label"];
+    let label: string | undefined;
+    if (labelRaw !== undefined) {
+      if (typeof labelRaw !== "string" || labelRaw.trim() === "") {
+        err(
+          "INVALID_TYPE",
+          [...p, "label"],
+          "`label` harus berupa teks tidak kosong.",
+        );
+        ok = false;
+      } else {
+        label = labelRaw;
+      }
+    }
+
+    const alignRaw = item["align"];
+    let align: "left" | "right" | "center" | undefined;
+    if (alignRaw !== undefined) {
+      if (
+        typeof alignRaw !== "string" ||
+        !(COLUMN_ALIGNS as readonly string[]).includes(alignRaw)
+      ) {
+        err(
+          "INVALID_TYPE",
+          [...p, "align"],
+          `\`align\` harus salah satu: ${COLUMN_ALIGNS.join(", ")}.`,
+        );
+        ok = false;
+      } else {
+        align = alignRaw as "left" | "right" | "center";
+      }
+    }
+
+    const decimalsRaw = item["decimals"];
+    let decimals: number | undefined;
+    if (decimalsRaw !== undefined) {
+      if (
+        !isNum(decimalsRaw) ||
+        !Number.isInteger(decimalsRaw) ||
+        decimalsRaw < 0 ||
+        decimalsRaw > 20
+      ) {
+        err(
+          !isNum(decimalsRaw) ? "INVALID_TYPE" : "OUT_OF_RANGE",
+          [...p, "decimals"],
+          "'decimals' harus bilangan bulat 0–20.",
+        );
+        ok = false;
+      } else {
+        decimals = decimalsRaw;
+      }
+    }
+
+    if (key !== undefined) {
+      if (seen.has(key)) {
+        warn(
+          "DUPLICATE_KEY",
+          [...p, "key"],
+          `Key kolom '${key}' duplikat; kolom tetap ditampilkan.`,
+        );
+      } else {
+        seen.add(key);
+      }
+      nodes.push({
+        key,
+        ...(label !== undefined ? { label } : {}),
+        ...(align !== undefined ? { align } : {}),
+        ...(decimals !== undefined ? { decimals } : {}),
+      });
     }
   });
   return { ok, nodes };

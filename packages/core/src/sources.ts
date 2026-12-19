@@ -105,13 +105,19 @@ function runMock(
   store: Store,
   opts: SourceRunnerOptions,
 ): () => void {
+  if (def.mode === "static") {
+    store.set(name, def.data ?? {});
+    return () => {};
+  }
   const rnd = opts.random ?? Math.random;
-  const span = def.max - def.min;
-  let value = def.min + span * (0.3 + rnd() * 0.4);
+  const min = def.min ?? 0;
+  const max = def.max ?? 100;
+  const span = max - min;
+  let value = min + span * (0.3 + rnd() * 0.4);
 
   const tick = () => {
     value += (rnd() - 0.5) * span * 0.1;
-    value = Math.min(def.max, Math.max(def.min, value));
+    value = Math.min(max, Math.max(min, value));
     const data: SourceData = { value: Math.round(value * 100) / 100 };
     if (def.unit) data["unit"] = def.unit;
     store.set(name, data);
@@ -130,7 +136,7 @@ function runMock(
   });
 
   tick();
-  const id = setInterval(tick, def.interval);
+  const id = setInterval(tick, def.interval ?? 1000);
   return () => {
     clearInterval(id);
     unregisterWriter();
