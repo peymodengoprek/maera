@@ -394,6 +394,18 @@ test("CSS @container mobile mempertahankan tinggi chart", () => {
     mobile,
     /\.maera-widget\[data-type="stat"\]\s*\{[^}]*grid-column:\s*span 6/,
   );
+  assert.match(
+    mobile,
+    /\.maera-widget\[data-type="stat"\] \.maera-stat-value\s*\{[^}]*font-size:\s*clamp\(1\.6rem, 5cqi, 2\.4rem\)/,
+  );
+  assert.match(
+    mobile,
+    /\.maera-widget\[data-type="stat"\] \.maera-widget-body\s*\{[^}]*gap:\s*2px/,
+  );
+  assert.match(
+    mobile,
+    /\.maera-widget\[data-type="stat"\] \.maera-caption\s*\{[^}]*margin-top:\s*var\(--m-space-xs\)/,
+  );
 });
 
 test("CSS konten widget beradaptasi lewat atribut data-rows", () => {

@@ -127,6 +127,10 @@ html:has(.maera[data-theme="light"]),body:has(.maera[data-theme="light"]){backgr
   .maera-widget{grid-column:1/-1;grid-row:auto}
   .maera-widget[data-type="chart"]{grid-row:span var(--m-rows, 3)}
   .maera-widget[data-type="stat"]{grid-column:span 6}
+  .maera-widget[data-type="stat"] .maera-widget-body{gap:2px}
+  .maera-widget[data-type="stat"] .maera-widget-title{margin-bottom:6px}
+  .maera-widget[data-type="stat"] .maera-stat-value{font-size:clamp(1.6rem, 5cqi, 2.4rem)}
+  .maera-widget[data-type="stat"] .maera-caption{margin-top:var(--m-space-xs);font-size:var(--m-text-caption-sm)}
   .maera{padding:var(--m-page-pad-narrow)}
 }
 @container (min-width: 600px) and (max-width: 959px){
