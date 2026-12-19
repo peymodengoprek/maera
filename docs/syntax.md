@@ -96,7 +96,7 @@ widgets:
     title: Temperature Trend
     bind: room.temperature
     cols: 12
-    rows: 2
+    rows: 3
 ```
 
 ---
@@ -176,7 +176,7 @@ widgets:
     min: 0
     max: 100
     cols: 6
-    rows: 2
+    rows: 3
 ```
 
 ### `websocket`
@@ -205,7 +205,7 @@ widgets:
     title: Power Draw (W)
     bind: gateway_ws.power
     cols: 12
-    rows: 2
+    rows: 3
 ```
 
 ### `mqtt`
@@ -241,7 +241,7 @@ widgets:
     max: 100
     unit: bar
     cols: 6
-    rows: 2
+    rows: 3
 ```
 
 ---
@@ -260,8 +260,8 @@ Widgets are placed inside a fixed **12-column CSS Grid** (`grid-auto-flow: dense
 | :--- | :--- | :--- | :--- |
 | `type` | `string` | Yes | One of `stat` or `chart`. |
 | `title` | `string` | Yes | Card header title. |
-| `cols` | `number` | No | Horizontal column span (`1..12`, replaces legacy `span`). Defaults to `2` for `stat` and `3` for `chart`. |
-| `rows` | `number` | No | Vertical row span (`1..6`, default `1`). |
+| `cols` | `number` | No | Horizontal column span (`1..12`, replaces legacy `span`). Defaults to `2` for `stat` and `6` for `chart`; charts below `6` are raised to `6` with a non-blocking warning. |
+| `rows` | `number` | No | Vertical row span (`1..6`, default `1`, or `3` for `chart`); charts below `3` are raised to `3` with a non-blocking warning. |
 | `state` | `object` | No | Single-threshold condition block. Cannot be combined with `steps`. |
 | `steps` | `array` | No | Multi-threshold condition list. Cannot be combined with `state`. |
 
@@ -270,13 +270,53 @@ Widgets are placed inside a fixed **12-column CSS Grid** (`grid-auto-flow: dense
 | Type | `bind` | Type-Specific Properties | Behavior & Adaptive Sizing |
 | :--- | :--- | :--- | :--- |
 | `stat` | Required | `unit` (`string`), `decimals` (`number`), `default_value` (`string`, `number`, or `boolean`) | Displays primary metric value and active condition caption. `default_value` shows while the binding is empty (unit hidden); scalar values are stored as strings. |
-| `chart` | Required | `min` (`number`), `max` (`number`), `points` (`number`), `unit` (`string`) | Real-time SVG line chart from store history; sparkline at `rows: 1`, full chart at `rows >= 2`. Line/area color adapts to active condition status. |
+| `chart` | `bind` or `series` | `min` (`number`), `max` (`number`), `points` (`number`), `decimals` (`number`), `unit` (`string`), `series` (`array`), `y_label` (`string`) | Real-time SVG line chart from store history; minimum 6 columns × 3 rows (defaults 6/3). Supports 1–2 overlay series via `series`, axes, interactive legend (>= 2 series), hover tooltip, and clickable latest-value meta. Without `min`/`max` the Y axis zooms to the active series; `min`/`max` lock the range. |
+
+### Chart multi-series (`series`)
+
+Use either `bind` for a single series or `series` for 1–2 series; combining both is rejected. Each item requires `bind` (`<source>.<path>`) and may include a non-empty `label` (defaults to the binding path). Duplicate binds, more than 2 items, and unknown keys are rejected by both compiler and JSON Schema.
+
+- Two series share one plot as an overlay with a translucent gradient area fill per series (no stacking).
+- X axis shows time (`HH:MM:SS`, first tick with date); Y axis auto-fits the active series with ticks in multiples of 5.
+- Legend renders only for 2 or more series; clicking legend or meta items toggles a series. Off items stay dimmed with a strikethrough label while their latest value stays visible. Both series may be turned off: the Y axis, grid, X ticks, and tooltip are hidden while legend/meta remain visible, and turning a series on again renders the axes from the active series.
+- Hover tooltip shows the timestamp and active series values only; meta below shows the latest value per series.
+- The chart Y axis uses widget `min`/`max` when both are set; otherwise it uses the data range across all series (so hiding a series never rescales the axis). Ticks are multiples of 5, and toggling a series animates smoothly.
+- Lines/gradient stops use `--m-chart-series-1` / `--m-chart-series-2`, not `--m-status`; conditions still color the card/caption.
+- Conditions (`state`/`steps`) are rejected when `series` has 2 items.
+
+```yaml
+app:
+  title: Multi-series Chart
+  theme: light
+
+sources:
+  temperature:
+    type: mock
+    unit: "°C"
+  humidity:
+    type: mock
+    unit: "%"
+
+widgets:
+  - type: chart
+    title: Suhu & Kelembapan
+    series:
+      - bind: temperature.value
+        label: Suhu
+      - bind: humidity.value
+        label: Kelembapan
+    min: 0
+    max: 100
+    unit: "%"
+    points: 60
+    rows: 3
+```
 
 ---
 
 ## Conditions (`state` and `steps`)
 
-Both `state` and `steps` are supported on **both widget types** (`stat` and `chart`), but **cannot be used together** on the same widget. Each matching branch applies `text` (caption) and `status` (`"ok" | "info" | "warning" | "danger"`) via the card's `data-status` attribute.
+Both `state` and `steps` are supported on **both widget types** (`stat` and `chart`), but **cannot be used together** on the same widget. On `chart`, conditions are rejected when `series` contains 2 items (only single-series charts support conditions). Each matching branch applies `text` (caption) and `status` (`"ok" | "info" | "warning" | "danger"`) via the card's `data-status` attribute.
 
 ### Single threshold (`state`)
 
@@ -313,7 +353,7 @@ widgets:
     title: Uplink Latency
     bind: node.latency
     cols: 6
-    rows: 2
+    rows: 3
     state:
       threshold: 200
       above:
@@ -348,7 +388,7 @@ widgets:
     max: 120
     unit: "°C"
     cols: 6
-    rows: 2
+    rows: 3
     steps:
       - at: 90
         text: Critical
@@ -473,7 +513,7 @@ widgets:
     max: 40
     points: 30
     cols: 8
-    rows: 2
+    rows: 3
     state:
       threshold: 32
       above:
@@ -496,5 +536,5 @@ widgets:
     min: 0
     max: 100
     cols: 6
-    rows: 2
+    rows: 3
 ```

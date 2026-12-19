@@ -11,10 +11,13 @@ test("contoh index.maera terkompilasi tanpa error", () => {
   if (!r.ok) return;
   assert.equal(r.ast.app.title, "Greenhouse Monitor");
   assert.deepEqual(Object.keys(r.ast.sources), ["temperature", "humidity"]);
-  assert.equal(r.ast.widgets.length, 2);
+  assert.equal(r.ast.widgets.length, 3);
   assert.deepEqual(r.ast.widgets[0]!.bind, { s: "temperature", p: ["value"] });
   assert.equal(r.ast.widgets[0]!.props["max"], 40);
   assert.equal(r.ast.widgets[0]!.id, "w0");
+  assert.equal(r.ast.widgets[2]!.type, "chart");
+  assert.equal(r.ast.widgets[2]!.series?.length, 2);
+  assert.deepEqual(r.ast.widgets[2]!.bind, { s: "temperature", p: ["value"] });
 });
 
 test("parseBinding", () => {
@@ -369,7 +372,10 @@ widgets:
   const eChart = errors.find((e) => e.path === "widgets[1].colums")!;
   assert.ok(eChart);
   assert.equal(eChart.line, 12);
-  assert.match(eChart.message, /type, title, cols, rows, state, steps, bind, points, unit, min, max/);
+  assert.match(
+    eChart.message,
+    /type, title, cols, rows, state, steps, bind, series, points, decimals, unit, min, max, y_label/,
+  );
 
 });
 
@@ -504,15 +510,59 @@ test("penerimaan dan default nilai cols (1..12) serta rows (1..6) di AST", () =>
   assert.equal(r.ast.widgets[0]!.cols, 2);
   assert.equal(r.ast.widgets[0]!.rows, 1);
 
-  const custom = base("  - type: chart\n    bind: temp.value\n    cols: 8\n    rows: 2\n");
+  const custom = base("  - type: chart\n    bind: temp.value\n    cols: 8\n    rows: 4\n");
   const r2 = compile(custom);
   assert.equal(r2.ok, true);
   if (!r2.ok) return;
   assert.equal(r2.ast.widgets[0]!.cols, 8);
-  assert.equal(r2.ast.widgets[0]!.rows, 2);
+  assert.equal(r2.ast.widgets[0]!.rows, 4);
 });
 
-test("default rows per tipe: chart 2, stat 1", () => {
+test("default cols per tipe: chart 6, stat 2", () => {
+  const src = base(`  - type: chart
+    bind: temp.value
+  - type: stat
+    bind: temp.value
+`);
+  const r = compile(src);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const cols = Object.fromEntries(r.ast.widgets.map((w) => [w.type, w.cols]));
+  assert.equal(cols["chart"], 6);
+  assert.equal(cols["stat"], 2);
+});
+
+test("chart di bawah minimum dinaikkan dengan warning tanpa menggagalkan compile", () => {
+  const src = base(`  - type: chart
+    bind: temp.value
+    cols: 4
+    rows: 1
+`);
+  const r = compile(src);
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.warnings.length, 2);
+  assert.deepEqual(
+    r.warnings.map((w) => w.path).sort(),
+    ["widgets[0].cols", "widgets[0].rows"],
+  );
+  assert.ok(r.warnings.every((w) => w.code === "OUT_OF_RANGE"));
+  assert.equal(r.ast.widgets[0]!.cols, 6);
+  assert.equal(r.ast.widgets[0]!.rows, 3);
+});
+
+test("chart yang memenuhi minimum tidak menghasilkan warning", () => {
+  const r = compile(
+    base("  - type: chart\n    bind: temp.value\n    cols: 8\n    rows: 3\n"),
+  );
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  assert.equal(r.warnings.length, 0);
+  assert.equal(r.ast.widgets[0]!.cols, 8);
+  assert.equal(r.ast.widgets[0]!.rows, 3);
+});
+
+test("default rows per tipe: chart 3, stat 1", () => {
   const src = base(`  - type: chart
     bind: temp.value
   - type: stat
@@ -522,24 +572,24 @@ test("default rows per tipe: chart 2, stat 1", () => {
   assert.equal(r.ok, true);
   if (!r.ok) return;
   const rows = Object.fromEntries(r.ast.widgets.map((w) => [w.type, w.rows]));
-  assert.equal(rows["chart"], 2);
+  assert.equal(rows["chart"], 3);
   assert.equal(rows["stat"], 1);
 });
 
 test("rows eksplisit menimpa default chart", () => {
   const src = base(`  - type: chart
     bind: temp.value
-    rows: 1
+    rows: 4
   - type: chart
     bind: temp.value
-    rows: 4
+    rows: 5
 `);
   const r = compile(src);
   assert.equal(r.ok, true);
   if (!r.ok) return;
   assert.deepEqual(
     r.ast.widgets.map((w) => w.rows),
-    [1, 4],
+    [4, 5],
   );
 });
 
@@ -798,4 +848,158 @@ test("stat default_value menerima string, number, boolean sebagai string dan men
       assert.equal(bad.errors[0]!.path, "widgets[0].default_value", invalid);
     }
   }
+});
+
+// ── series (chart multi-seri) ──────────────────────────────────────
+
+const twoSources = `app:
+  title: T
+sources:
+  temp:
+    type: mock
+  hum:
+    type: mock
+widgets:
+`;
+
+test("chart series valid: 1-2 seri, label opsional, bind = seri pertama", () => {
+  const r = compile(
+    twoSources +
+      `  - type: chart
+    series:
+      - bind: temp.value
+        label: Suhu
+      - bind: hum.value
+`,
+  );
+  assert.equal(r.ok, true);
+  if (!r.ok) return;
+  const w = r.ast.widgets[0]!;
+  assert.deepEqual(w.bind, { s: "temp", p: ["value"] });
+  assert.deepEqual(w.series, [
+    { bind: { s: "temp", p: ["value"] }, label: "Suhu" },
+    { bind: { s: "hum", p: ["value"] } },
+  ]);
+
+  const one = compile(
+    twoSources +
+      `  - type: chart
+    series:
+      - bind: temp.value
+`,
+  );
+  assert.equal(one.ok, true);
+  if (one.ok) assert.equal(one.ast.widgets[0]!.series?.length, 1);
+});
+
+test("series > 2 dan series kosong ditolak", () => {
+  const many = compile(
+    twoSources +
+      `  - type: chart
+    series:
+      - bind: temp.a
+      - bind: temp.b
+      - bind: hum.c
+`,
+  );
+  assert.equal(many.ok, false);
+  assert.equal(many.errors[0]!.code, "OUT_OF_RANGE");
+  assert.equal(many.errors[0]!.path, "widgets[0].series");
+
+  const empty = compile(twoSources + `  - type: chart\n    series: []\n`);
+  assert.equal(empty.ok, false);
+  assert.equal(empty.errors[0]!.path, "widgets[0].series");
+});
+
+test("bind dan series bersamaan ditolak", () => {
+  const r = compile(
+    twoSources +
+      `  - type: chart
+    bind: temp.value
+    series:
+      - bind: hum.value
+`,
+  );
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.some((e) => e.path === "widgets[0].series"));
+});
+
+test("series: bind duplikat, kunci asing, label kosong, dan bind tidak valid ditolak", () => {
+  const dup = compile(
+    twoSources +
+      `  - type: chart
+    series:
+      - bind: temp.value
+      - bind: temp.value
+`,
+  );
+  assert.equal(dup.ok, false);
+  assert.ok(dup.errors.some((e) => e.code === "INVALID_BINDING" && e.path === "widgets[0].series[1].bind"));
+
+  const bad = compile(
+    twoSources +
+      `  - type: chart
+    series:
+      - bind: temp.value
+        label: ""
+        warna: merah
+      - bind: noDot
+`,
+  );
+  assert.equal(bad.ok, false);
+  const paths = bad.errors.map((e) => `${e.code}:${e.path}`);
+  assert.ok(paths.includes("INVALID_TYPE:widgets[0].series[0].label"));
+  assert.ok(paths.includes("UNKNOWN_KEY:widgets[0].series[0].warna"));
+  assert.ok(paths.includes("INVALID_BINDING:widgets[0].series[1].bind"));
+});
+
+test("chart tanpa bind maupun series ditolak", () => {
+  const r = compile(twoSources + "  - type: chart\n    unit: '%'\n");
+  assert.equal(r.ok, false);
+  assert.equal(r.errors[0]!.code, "MISSING_FIELD");
+  assert.equal(r.errors[0]!.path, "widgets[0].bind");
+});
+
+test("kondisi state/steps ditolak pada chart 2 seri, tetap boleh 1 seri", () => {
+  for (const cond of [
+    "    state:\n      threshold: 30\n      above: Panas\n",
+    "    steps:\n      - at: 50\n        text: Tiba\n",
+  ]) {
+    const two = compile(
+      twoSources +
+        `  - type: chart
+    series:
+      - bind: temp.value
+      - bind: hum.value
+` +
+        cond,
+    );
+    assert.equal(two.ok, false, cond);
+    assert.ok(two.errors.some((e) => e.code === "UNSUPPORTED" && e.path.startsWith("widgets[0].")), cond);
+
+    const one = compile(
+      twoSources +
+        `  - type: chart
+    series:
+      - bind: temp.value
+` +
+        cond,
+    );
+    assert.equal(one.ok, true, cond);
+  }
+});
+
+test("series dengan source tidak dikenal dilaporkan pada path seri", () => {
+  const r = compile(
+    twoSources +
+      `  - type: chart
+    series:
+      - bind: temp.value
+      - bind: ghost.value
+`,
+  );
+  assert.equal(r.ok, false);
+  const e = r.errors.find((x) => x.code === "UNKNOWN_SOURCE")!;
+  assert.ok(e);
+  assert.equal(e.path, "widgets[0].series[1].bind");
 });

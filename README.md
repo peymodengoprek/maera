@@ -83,7 +83,7 @@ widgets:
     title: Temperature trend
     bind: room.temperature
     cols: 12
-    rows: 2
+    rows: 3
 ```
 
 ---
@@ -144,7 +144,7 @@ widgets:
     title: Metric stream
     bind: metrics_stream.load
     cols: 6
-    rows: 2
+    rows: 3
 ```
 
 ### Type `websocket`
@@ -173,7 +173,7 @@ widgets:
     title: Electrical power (W)
     bind: ws_gateway.power
     cols: 12
-    rows: 2
+    rows: 3
 ```
 
 ### Type `mqtt`
@@ -207,7 +207,7 @@ widgets:
     max: 100
     unit: bar
     cols: 6
-    rows: 2
+    rows: 3
 ```
 
 ---
@@ -222,8 +222,8 @@ All widgets are placed inside a strict **12-column grid** with responsive dimens
 | :------- | :------- | :----------------------------------------------------------------------------------------------- |
 | `type`   | `string` | Required. One of `stat` or `chart`.                                                              |
 | `title`  | `string` | Required. The widget card title.                                                                 |
-| `cols`   | `number` | Optional (1–12). Number of horizontal columns the widget spans (replaces `span`). Defaults to `2` for `stat` and `3` for `chart`. |
-| `rows`   | `number` | Optional. Number of vertical rows (`minmax(--m-row-height, auto)`).                             |
+| `cols`   | `number` | Optional (1–12). Number of horizontal columns the widget spans (replaces `span`). Defaults to `2` for `stat` and `6` for `chart`. Charts below `6` are raised to `6` with a non-blocking warning. |
+| `rows`   | `number` | Optional. Number of vertical rows (`minmax(--m-row-height, auto)`). Defaults to `1`, or `3` for `chart`. Charts below `3` are raised to `3` with a non-blocking warning. |
 | `state`  | `object` | Optional. Single-condition evaluation (`threshold`). Cannot be combined with `steps`.           |
 | `steps`  | `array`  | Optional. Multi-step condition evaluation (`at`). Cannot be combined with `state`.              |
 
@@ -232,7 +232,7 @@ All widgets are placed inside a strict **12-column grid** with responsive dimens
 | Type    | `bind`   | Specific properties  | Purpose                                                          |
 | :------ | :------- | :------------------- | :--------------------------------------------------------------- |
 | `stat`  | Required | `unit`, `decimals`, `default_value` | Displays a primary metric value with a status label. `default_value` (string/number/boolean) shows while the binding is empty. |
-| `chart` | Required | `points`, `min`, `max`, `unit` | Displays a time-series graph from the data history in the Store. |
+| `chart` | `bind` or `series` | `points`, `decimals`, `min`, `max`, `unit`, `series`, `y_label` | Displays a time-series graph from the data history in the Store. Without `min`/`max` the Y axis zooms to the active series; `min`/`max` lock the range. |
 
 ```yaml
 app:
@@ -265,14 +265,53 @@ widgets:
     min: 0
     max: 100
     cols: 12
-    rows: 2
+    rows: 3
+```
+
+### Chart multi-series (`series`)
+
+A `chart` accepts either a single `bind` (one series) or a `series` block (1–2 items); `bind` and `series` cannot be used together. Each series item requires `bind` and accepts an optional non-empty `label` (defaults to the binding path). More than 2 series, duplicate binds, and unknown keys are rejected by the compiler and JSON Schema.
+
+- Two series are drawn as an overlay in one plot with a translucent gradient area fill per series (no stacking).
+- The X axis shows time (`HH:MM:SS`, first tick with date); the Y axis auto-fits the active series with ticks in multiples of 5.
+- The legend appears only for 2 or more series; clicking a legend item or a meta item toggles that series. Off items stay dimmed with a strikethrough label while their latest value remains visible. Both series may be turned off: the Y axis, grid, X ticks, and tooltip are hidden while the legend/meta row stays visible, and turning a series back on renders the axes from the active series again.
+- Hovering shows a tooltip with the timestamp and active series values only; the meta row below shows the latest value per series.
+- The chart Y axis uses widget `min`/`max` when both are set; otherwise it uses the data range across all series (so hiding a series never rescales the axis). Ticks are multiples of 5, and toggling a series animates smoothly.
+- Series lines and gradient stops use `--m-chart-series-1` and `--m-chart-series-2`; condition status still colors the card/caption, and conditions are rejected when a chart has 2 series.
+
+```yaml
+app:
+  title: Multi-series Chart
+  theme: light
+
+sources:
+  temperature:
+    type: mock
+    unit: "°C"
+  humidity:
+    type: mock
+    unit: "%"
+
+widgets:
+  - type: chart
+    title: Suhu & Kelembapan
+    series:
+      - bind: temperature.value
+        label: Suhu
+      - bind: humidity.value
+        label: Kelembapan
+    min: 0
+    max: 100
+    unit: "%"
+    points: 60
+    rows: 3
 ```
 
 ---
 
 ## 6. Condition evaluation (`state:` and `steps:`)
 
-Both `state:` and `steps:` are supported on both widget types (`stat` and `chart`), but they cannot be used together on the same widget. Each condition branch produces a `text` and a `status` value (`ok`, `info`, `warning`, or `danger`) that updates the card's appearance via the `data-status` attribute.
+Both `state:` and `steps:` are supported on both widget types (`stat` and `chart`), but they cannot be used together on the same widget. On `chart`, conditions are rejected when `series` contains 2 items (only single-series charts support conditions). Each condition branch produces a `text` and a `status` value (`ok`, `info`, `warning`, or `danger`) that updates the card's appearance via the `data-status` attribute.
 
 ### Single condition (`state:`)
 
@@ -309,7 +348,7 @@ widgets:
     title: Connection history
     bind: sensor.latency
     cols: 6
-    rows: 2
+    rows: 3
     state:
       threshold: 200
       above:
@@ -344,7 +383,7 @@ widgets:
     max: 120
     unit: "°C"
     cols: 6
-    rows: 2
+    rows: 3
     steps:
       - at: 90
         text: Critical

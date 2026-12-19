@@ -517,8 +517,7 @@
             "description": "Grafik tren dari riwayat nilai.",
             "additionalProperties": false,
             "required": [
-              "type",
-              "bind"
+              "type"
             ],
             "properties": {
               "type": {
@@ -533,14 +532,14 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 12,
-                "default": 3,
+                "default": 6,
                 "description": "Lebar widget dalam kolom grid (1-12)."
               },
               "rows": {
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 6,
-                "default": 2,
+                "default": 3,
                 "description": "Tinggi widget dalam baris grid (1-6)."
               },
               "bind": {
@@ -548,9 +547,39 @@
                 "pattern": "^[A-Za-z_][\\w-]*(\\.[A-Za-z_][\\w-]*)+$",
                 "description": "Binding ke data source dengan format `<source>.<path>`."
               },
+              "series": {
+                "type": "array",
+                "description": "Daftar seri chart (1-2 item) untuk ditampilkan sebagai overlay.",
+                "minItems": 1,
+                "maxItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "bind"
+                  ],
+                  "properties": {
+                    "bind": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][\\w-]*(\\.[A-Za-z_][\\w-]*)+$",
+                      "description": "Binding ke data source dengan format `<source>.<path>`."
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Label seri pada legend dan tooltip."
+                    }
+                  }
+                }
+              },
               "points": {
                 "type": "number",
                 "description": "Jumlah titik riwayat yang ditampilkan."
+              },
+              "decimals": {
+                "type": "number",
+                "description": "Jumlah angka desimal."
               },
               "unit": {
                 "type": "string",
@@ -563,6 +592,10 @@
               "max": {
                 "type": "number",
                 "description": "Batas atas rentang."
+              },
+              "y_label": {
+                "type": "string",
+                "description": "Judul sumbu Y (ditampilkan bersama unit)."
               },
               "state": {
                 "type": "object",
@@ -808,6 +841,49 @@
                     "state",
                     "steps"
                   ]
+                }
+              },
+              {
+                "oneOf": [
+                  {
+                    "required": [
+                      "bind"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "series"
+                    ]
+                  }
+                ]
+              },
+              {
+                "if": {
+                  "properties": {
+                    "series": {
+                      "type": "array",
+                      "minItems": 2
+                    }
+                  },
+                  "required": [
+                    "series"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "state"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "steps"
+                        ]
+                      }
+                    ]
+                  }
                 }
               }
             ]

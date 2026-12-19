@@ -10,6 +10,7 @@ import type {
   Conditional,
   maeraAST,
   Outcome,
+  SeriesNode,
   SourceNode,
   Step,
   StatusLevel,
@@ -31,8 +32,16 @@ export const WIDGET_SPECS: Record<WidgetType, WidgetSpec> = {
   stat: { bind: "required", props: { unit: "string", decimals: "number", default_value: "scalar" }, cols: 2 },
   chart: {
     bind: "required",
-    props: { points: "number", unit: "string", min: "number", max: "number" },
-    rows: 2,
+    props: {
+      points: "number",
+      decimals: "number",
+      unit: "string",
+      min: "number",
+      max: "number",
+      y_label: "string",
+    },
+    cols: 6,
+    rows: 3,
   },
 };
 
@@ -224,6 +233,7 @@ const WIDGET_ALLOWED_KEYS: Record<WidgetType, Set<string>> = Object.fromEntries(
     const spec = WIDGET_SPECS[type];
     const keys = ["type", "title", "cols", "rows", "state", "steps"];
     if (spec.bind !== "none") keys.push("bind");
+    if (type === "chart") keys.push("series");
     keys.push(...Object.keys(spec.props));
     return [type, new Set(keys)];
   }),
@@ -436,6 +446,9 @@ function compileImpl(source: string): CompileResult {
   const err = (code: CompileErrorCode, path: PathSeg[], message: string, suggestion?: string) => {
     diag(code, path, message, "error", suggestion, ctx.group, false);
   };
+  const warn = (code: CompileErrorCode, path: PathSeg[], message: string) => {
+    diag(code, path, message, "warning", undefined, ctx.group, false);
+  };
 
   // ── Tahap 1: Parse ──────────────────────────────────────────────
   let doc: unknown;
@@ -526,35 +539,42 @@ function compileImpl(source: string): CompileResult {
   }
 
   ctx.group = "widget";
-  const widgets = validateWidgets(doc["widgets"], err, lineIndex, ctx);
+  const widgets = validateWidgets(doc["widgets"], err, warn, lineIndex, ctx);
 
   // ── Tahap 3: Resolve binding ────────────────────────────────────
   ctx.group = "binding";
   const declaredSourceNames = isObj(doc["sources"]) ? Object.keys(doc["sources"] as Obj) : [];
   for (const w of widgets) {
-    if (!w.bind) continue;
     const idx = Number(w.id.slice(1));
-    const name = w.bind.s;
-    if (Object.hasOwn(sources, name)) continue;
-    if (invalidSources.includes(name)) {
-      diag(
+    const targets: { binding: Binding; path: PathSeg[] }[] =
+      w.series && w.series.length > 0
+        ? w.series.map((s, j) => ({ binding: s.bind, path: ["widgets", idx, "series", j, "bind"] }))
+        : w.bind
+          ? [{ binding: w.bind, path: ["widgets", idx, "bind"] }]
+          : [];
+    for (const { binding, path } of targets) {
+      const name = binding.s;
+      if (Object.hasOwn(sources, name)) continue;
+      if (invalidSources.includes(name)) {
+        diag(
+          "UNKNOWN_SOURCE",
+          path,
+          `Sumber data '${name}' tidak valid; error turunan ditekan.`,
+          "error",
+          undefined,
+          "binding",
+          true,
+        );
+        continue;
+      }
+      const suggestion = nearestSuggestion(name, declaredSourceNames);
+      err(
         "UNKNOWN_SOURCE",
-        ["widgets", idx, "bind"],
-        `Sumber data '${name}' tidak valid; error turunan ditekan.`,
-        "error",
-        undefined,
-        "binding",
-        true,
+        path,
+        `Sumber data '${name}' tidak ditemukan. Tersedia: ${Object.keys(sources).join(", ") || "(kosong)"}.`,
+        suggestion,
       );
-      continue;
     }
-    const suggestion = nearestSuggestion(name, declaredSourceNames);
-    err(
-      "UNKNOWN_SOURCE",
-      ["widgets", idx, "bind"],
-      `Sumber data '${name}' tidak ditemukan. Tersedia: ${Object.keys(sources).join(", ") || "(kosong)"}.`,
-      suggestion,
-    );
   }
 
   const allDiags = [...errors, ...warnings, ...infos];
@@ -611,6 +631,7 @@ function compileImpl(source: string): CompileResult {
 }
 
 type ErrFn = (code: CompileErrorCode, path: PathSeg[], message: string, suggestion?: string) => void;
+type WarnFn = (code: CompileErrorCode, path: PathSeg[], message: string) => void;
 
 function validateApp(raw: unknown, err: ErrFn): AppNode | null {
   if (raw === undefined) {
@@ -978,6 +999,7 @@ function validateSources(
 function validateWidgets(
   raw: unknown,
   err: ErrFn,
+  warn: WarnFn,
   li: Map<string, number>,
   ctx: CompileContext,
 ): WidgetNode[] {
@@ -1035,7 +1057,7 @@ function validateWidgets(
     }
 
     ctx.group = "layout";
-    const cols = w["cols"] ?? spec.cols ?? 3;
+    let cols = w["cols"] ?? spec.cols ?? 3;
     if (!isNum(cols) || !Number.isInteger(cols) || cols < 1 || cols > 12) {
       err(
         !isNum(cols) ? "INVALID_TYPE" : "OUT_OF_RANGE",
@@ -1045,7 +1067,7 @@ function validateWidgets(
       ok = false;
     }
 
-    const rows = w["rows"] ?? spec.rows ?? 1;
+    let rows = w["rows"] ?? spec.rows ?? 1;
     if (!isNum(rows) || !Number.isInteger(rows) || rows < 1 || rows > 6) {
       err(
         !isNum(rows) ? "INVALID_TYPE" : "OUT_OF_RANGE",
@@ -1055,29 +1077,72 @@ function validateWidgets(
       ok = false;
     }
 
+    if (type === "chart") {
+      if (isNum(cols) && Number.isInteger(cols) && cols >= 1 && cols <= 12 && cols < 6) {
+        warn(
+          "OUT_OF_RANGE",
+          [...base, "cols"],
+          "Chart minimal 6 kolom; dinaikkan ke 6.",
+        );
+        cols = 6;
+      }
+      if (isNum(rows) && Number.isInteger(rows) && rows >= 1 && rows <= 6 && rows < 3) {
+        warn(
+          "OUT_OF_RANGE",
+          [...base, "rows"],
+          "Chart minimal 3 baris; dinaikkan ke 3.",
+        );
+        rows = 3;
+      }
+    }
+
     ctx.group = "widget";
     let bind: Binding | undefined;
+    let series: SeriesNode[] = [];
     const bindRaw = w["bind"];
-    if (bindRaw === undefined) {
-      if (spec.bind === "required") {
-        err(
-          "MISSING_FIELD",
-          [...base, "bind"],
-          `Widget '${type}' wajib punya \`bind\`, mis. \`temperature.value\`.`,
-        );
-        ok = false;
-      }
-    } else if (spec.bind === "none") {
-      // bind tidak diizinkan pada widget ini; sudah dilaporkan oleh unknownKeys
-    } else if (typeof bindRaw !== "string" || !parseBinding(bindRaw)) {
+    const seriesRaw = type === "chart" ? w["series"] : undefined;
+    if (bindRaw !== undefined && seriesRaw !== undefined) {
       err(
-        "INVALID_BINDING",
-        [...base, "bind"],
-        `Binding '${String(bindRaw)}' tidak valid. Gunakan format \`source.properti\`.`,
+        "INVALID_TYPE",
+        [...base, "series"],
+        "Pilih salah satu: `bind` atau `series`, tidak keduanya.",
       );
       ok = false;
-    } else {
-      bind = parseBinding(bindRaw)!;
+    }
+    if (seriesRaw !== undefined) {
+      const parsed = parseSeries(seriesRaw, [...base, "series"], err);
+      if (parsed) {
+        series = parsed.nodes;
+        if (!parsed.ok) ok = false;
+      } else {
+        ok = false;
+      }
+    }
+    if (bindRaw !== undefined) {
+      if (spec.bind === "none") {
+        // bind tidak diizinkan pada widget ini; sudah dilaporkan oleh unknownKeys
+      } else if (typeof bindRaw !== "string" || !parseBinding(bindRaw)) {
+        err(
+          "INVALID_BINDING",
+          [...base, "bind"],
+          `Binding '${String(bindRaw)}' tidak valid. Gunakan format \`source.properti\`.`,
+        );
+        ok = false;
+      } else {
+        bind = parseBinding(bindRaw)!;
+      }
+    } else if (seriesRaw === undefined && spec.bind === "required") {
+      err(
+        "MISSING_FIELD",
+        [...base, "bind"],
+        type === "chart"
+          ? "Widget 'chart' wajib punya `bind` atau `series`, mis. `temperature.value`."
+          : `Widget '${type}' wajib punya \`bind\`, mis. \`temperature.value\`.`,
+      );
+      ok = false;
+    }
+    if (series.length > 0) {
+      bind = series[0]!.bind;
     }
 
     const props: Record<string, unknown> = {};
@@ -1120,6 +1185,14 @@ function validateWidgets(
     }
     const cond = parseConditional(w, base, err);
     if (!cond.ok) ok = false;
+    if (series.length > 1 && cond.value) {
+      err(
+        "UNSUPPORTED",
+        [...base, w["state"] !== undefined ? "state" : "steps"],
+        "Kondisi `state`/`steps` tidak didukung pada chart dengan lebih dari satu seri.",
+      );
+      ok = false;
+    }
 
     if (!ok) return;
     out.push({
@@ -1127,6 +1200,7 @@ function validateWidgets(
       type: type as WidgetType,
       ...(typeof title === "string" ? { title } : {}),
       ...(bind ? { bind } : {}),
+      ...(series.length > 0 ? { series } : {}),
       cols: cols as number,
       rows: rows as number,
       props,
@@ -1137,7 +1211,84 @@ function validateWidgets(
   return out;
 }
 
-// ── state: / steps: ───────────────────────────────────────────────
+// ── state: / steps: / series: ─────────────────────────────────────
+
+const SERIES_KEYS = new Set(["bind", "label"]);
+
+function parseSeries(
+  raw: unknown,
+  path: PathSeg[],
+  err: ErrFn,
+): { ok: boolean; nodes: SeriesNode[] } {
+  if (!Array.isArray(raw)) {
+    err("INVALID_TYPE", path, "`series` harus berupa daftar 1–2 seri.");
+    return { ok: false, nodes: [] };
+  }
+  let ok = true;
+  if (raw.length < 1 || raw.length > 2) {
+    err("OUT_OF_RANGE", path, "'series' harus berisi 1 sampai 2 item.");
+    ok = false;
+  }
+  const nodes: SeriesNode[] = [];
+  const seen = new Set<string>();
+  raw.forEach((item, i) => {
+    const p: PathSeg[] = [...path, i];
+    if (!isObj(item)) {
+      err("INVALID_TYPE", p, "Setiap seri harus berupa objek: bind, label.");
+      ok = false;
+      return;
+    }
+    if (!unknownKeys(item, SERIES_KEYS, p, err)) ok = false;
+    const bindRaw = item["bind"];
+    let bind: Binding | undefined;
+    if (bindRaw === undefined) {
+      err(
+        "MISSING_FIELD",
+        [...p, "bind"],
+        "Setiap seri wajib punya `bind`, mis. `temperature.value`.",
+      );
+      ok = false;
+    } else if (typeof bindRaw !== "string" || !parseBinding(bindRaw)) {
+      err(
+        "INVALID_BINDING",
+        [...p, "bind"],
+        `Binding '${String(bindRaw)}' tidak valid. Gunakan format \`source.properti\`.`,
+      );
+      ok = false;
+    } else {
+      bind = parseBinding(bindRaw)!;
+    }
+    const labelRaw = item["label"];
+    let label: string | undefined;
+    if (labelRaw !== undefined) {
+      if (typeof labelRaw !== "string" || labelRaw.trim() === "") {
+        err(
+          "INVALID_TYPE",
+          [...p, "label"],
+          "`label` harus berupa teks tidak kosong.",
+        );
+        ok = false;
+      } else {
+        label = labelRaw;
+      }
+    }
+    if (bind) {
+      const key = `${bind.s}.${bind.p.join(".")}`;
+      if (seen.has(key)) {
+        err(
+          "INVALID_BINDING",
+          [...p, "bind"],
+          `Binding '${String(bindRaw)}' duplikat dalam series.`,
+        );
+        ok = false;
+      } else {
+        seen.add(key);
+      }
+      nodes.push({ bind, ...(label !== undefined ? { label } : {}) });
+    }
+  });
+  return { ok, nodes };
+}
 
 const STATE_KEYS = new Set(["threshold", "above", "below", "equal"]);
 const STEP_KEYS = new Set(["at", "text", "status"]);

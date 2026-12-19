@@ -300,7 +300,7 @@ widgets:
   - type: chart
     bind: sensor.temp
     cols: 8
-    rows: 2
+    rows: 3
 `;
   const res = compile(yaml);
   assert.ok(res.ok, "YAML harus valid");
@@ -322,11 +322,11 @@ widgets:
   assert.equal(statCard.dataset["cols"], "4");
   assert.equal(statCard.dataset["rows"], "1");
 
-  // rows: 2 pada chart (cols: 8)
+  // rows: 3 pada chart (cols: 8)
   assert.equal(chartCard.style.getPropertyValue("--m-cols"), "8");
-  assert.equal(chartCard.style.getPropertyValue("--m-rows"), "2");
+  assert.equal(chartCard.style.getPropertyValue("--m-rows"), "3");
   assert.equal(chartCard.dataset["cols"], "8");
-  assert.equal(chartCard.dataset["rows"], "2");
+  assert.equal(chartCard.dataset["rows"], "3");
 
   handle.destroy();
 });
@@ -371,7 +371,7 @@ test("CSS chart memakai wrapper relatif dengan svg absolut tanpa batas kaku", ()
 
   assert.match(chartBody, /position:\s*relative/);
   assert.match(chartBody, /flex:\s*1/);
-  assert.match(chartBody, /min-height:\s*0/);
+  assert.match(chartBody, /min-height:\s*clamp\(/);
   assert.match(chartBody, /width:\s*100%/);
   assert.match(chartSvg, /position:\s*absolute/);
   assert.match(chartSvg, /inset:\s*0/);
@@ -381,11 +381,15 @@ test("CSS chart memakai wrapper relatif dengan svg absolut tanpa batas kaku", ()
   assert.doesNotMatch(chartSvg, /max-(width|height)/);
 });
 
-test("CSS @container mobile menjaga min-height fallback chart body", () => {
+test("CSS @container mobile mempertahankan tinggi chart", () => {
   const mobile = CSS.match(/@container\s*\(max-width:\s*599px\)\s*\{([\s\S]*?)\n\}/)?.[1] ?? "";
 
   assert.ok(mobile, "Blok @container (max-width: 599px) harus ada");
-  assert.match(mobile, /\.maera-chart-body\s*\{[^}]*min-height:\s*56px/);
+  assert.match(
+    mobile,
+    /\.maera-widget\[data-type="chart"\]\s*\{[^}]*grid-row:\s*span var\(--m-rows,\s*3\)/,
+  );
+  assert.doesNotMatch(mobile, /\.maera-chart-body\s*\{[^}]*min-height:\s*56px/);
 });
 
 test("CSS konten widget beradaptasi lewat atribut data-rows", () => {
@@ -405,7 +409,7 @@ test("CSS resets html/body margin and .maera fills viewport height", () => {
 // 6. Render per tipe widget pada berbagai rows
 // ---------------------------------------------------------------------------
 
-test("stat dan chart ter-render bersih pada rows: 1 dan rows: 2", () => {
+test("stat dan chart ter-render bersih pada rows: 1, 2 dan rows: 3, 4", () => {
   const yaml = `
 app:
   title: Test Widget Rows
@@ -421,10 +425,10 @@ widgets:
     rows: 2
   - type: chart
     bind: dev.value
-    rows: 1
+    rows: 3
   - type: chart
     bind: dev.value
-    rows: 2
+    rows: 4
 `;
   const res = compile(yaml);
   assert.ok(res.ok, "YAML harus valid");
@@ -437,13 +441,13 @@ widgets:
 
   assert.equal(container.querySelectorAll(".maera-widget").length, 4);
 
-  const expected: Record<string, string> = {
-    stat: ".maera-stat-value",
-    chart: ".maera-chart-body > .maera-chart-svg",
-  };
+  const cases: Array<[string, string, string[]]> = [
+    ["stat", ".maera-stat-value", ["1", "2"]],
+    ["chart", ".maera-chart-body > .maera-chart-svg", ["3", "4"]],
+  ];
 
-  for (const [type, selector] of Object.entries(expected)) {
-    for (const rows of ["1", "2"]) {
+  for (const [type, selector, rowsList] of cases) {
+    for (const rows of rowsList) {
       const card = container.querySelector<HTMLElement>(`[data-type="${type}"][data-rows="${rows}"]`);
       assert.ok(card, `${type} rows: ${rows} harus ter-render`);
       assert.equal(card!.style.getPropertyValue("--m-rows"), rows);
@@ -687,4 +691,495 @@ widgets:
   assert.match(CSS, /\.maera-widget\[data-type="stat"\] \.maera-caption\{text-align:center\}/);
 
   handle.destroy();
+});
+
+// ---------------------------------------------------------------------------
+// 9. Chart multi-seri: sumbu, legend, tooltip, meta, cleanup
+// ---------------------------------------------------------------------------
+
+const multiChartYaml = `
+app:
+  title: Multi Series
+sources:
+  temp:
+    type: mock
+  hum:
+    type: mock
+widgets:
+  - type: chart
+    title: Suhu & Kelembapan
+    series:
+      - bind: temp.value
+        label: Suhu
+      - bind: hum.value
+        label: Kelembapan
+    min: 0
+    max: 100
+    unit: "%"
+    points: 60
+`;
+
+test("CSS chart multi-seri memakai token seri, sumbu, legend, dan tooltip", () => {
+  assert.match(CSS, /\.maera-chart-line\{[^}]*var\(--m-chart-series-1\)/);
+  assert.match(CSS, /\.maera-chart-line\[data-series="2"\]\{[^}]*var\(--m-chart-series-2\)/);
+  assert.match(CSS, /\.maera-chart-line\[data-series="2"\]\{[^}]*stroke-dasharray/);
+  assert.match(CSS, /\.maera-chart-grad-stop\{[^}]*var\(--m-chart-series-1\)/);
+  assert.match(CSS, /\.maera-chart-grad-2 \.maera-chart-grad-stop\{[^}]*var\(--m-chart-series-2\)/);
+  assert.match(CSS, /\.maera-chart-area\{[^}]*stroke:none/);
+  assert.match(CSS, /\.maera-chart-legend-item\[data-active="false"\]\{[^}]*opacity/);
+  assert.match(CSS, /\.maera-chart-legend-value\{[^}]*font-weight:600/);
+  assert.match(CSS, /\.maera-chart-legend-value\{[^}]*color:var\(--m-text\)/);
+  assert.match(CSS, /\.maera-chart-legend-item\[data-series="2"\] \.maera-chart-legend-dot[^}]*border-radius:0/);
+  assert.match(CSS, /\.maera-chart-tooltip-row\[data-series="2"\] \.maera-chart-tooltip-dot[^}]*border-radius:0/);
+  assert.doesNotMatch(CSS, /\.maera-chart-meta/);
+  assert.doesNotMatch(CSS, /\.maera-chart-scale/);
+  assert.doesNotMatch(CSS, /\.maera-chart-band/);
+  assert.doesNotMatch(CSS, /\.maera-chart-line\{[^}]*--m-status/);
+  assert.match(CSS, /\.maera-chart-yaxis\{[^}]*--m-chart-axis-text/);
+  assert.match(CSS, /\.maera-chart-xaxis\{[^}]*--m-chart-axis-text/);
+  assert.match(CSS, /\.maera-chart-legend\{/);
+  assert.match(CSS, /\.maera-chart-tooltip\{[^}]*--m-chart-tooltip-bg/);
+  assert.match(CSS, /\.maera-chart-tooltip\[data-visible="false"\]\{display:none\}/);
+  const tooltipRule = CSS.match(/\.maera-chart-tooltip\{([^}]+)\}/)?.[1] ?? "";
+  assert.doesNotMatch(tooltipRule, /border-radius/);
+  assert.match(
+    CSS,
+    /\.maera-chart-yaxis\[data-visible="false"\],\.maera-chart-y-unit\[data-visible="false"\]\{display:none\}/,
+  );
+});
+
+test("chart multi-seri merender legend, sumbu, meta terbaru, dan tooltip hover", () => {
+  const res = compile(multiChartYaml);
+  assert.ok(res.ok, "YAML multi-seri harus valid");
+  if (!res.ok) return;
+
+  const { window, container } = setupDOM();
+  let now = new Date(2024, 0, 1, 10, 0, 0).getTime();
+  const store = createStore({ now: () => now });
+  const handle = mount(res.ast, container, { store, run: false });
+
+  store.set("temp", { value: 20 });
+  now += 1000;
+  store.set("hum", { value: 60 });
+  now += 1000;
+  store.set("temp", { value: 22 });
+  now += 1000;
+  store.set("hum", { value: 65 });
+
+  const card = container.querySelector<HTMLElement>('[data-type="chart"]')!;
+  assert.equal(card.dataset["rows"], "3");
+
+  const lines = [...card.querySelectorAll<SVGElement>(".maera-chart-line")];
+  const areas = [...card.querySelectorAll<SVGElement>(".maera-chart-area")];
+  assert.equal(lines.length, 2);
+  assert.equal(areas.length, 2);
+  assert.equal(lines[0]!.dataset["series"], "1");
+  assert.equal(lines[1]!.dataset["series"], "2");
+  for (const line of lines) {
+    assert.match(line.getAttribute("d") ?? "", /^M/);
+    assert.ok(!/NaN/.test(line.getAttribute("d") ?? ""));
+  }
+  for (const area of areas) {
+    assert.ok(!/NaN/.test(area.getAttribute("d") ?? ""));
+  }
+
+  const legend = card.querySelector<HTMLElement>(".maera-chart-legend")!;
+  assert.ok(legend, "legend harus ada untuk >= 2 seri");
+  const legendItems = [...legend.querySelectorAll<HTMLButtonElement>(".maera-chart-legend-item")];
+  assert.equal(legendItems.length, 2);
+  const legendLabels = [...legend.querySelectorAll(".maera-chart-legend-label")].map(
+    (n) => n.textContent,
+  );
+  assert.deepEqual(legendLabels, ["Suhu", "Kelembapan"]);
+  const legendValues = [...legend.querySelectorAll(".maera-chart-legend-value")].map(
+    (n) => n.textContent,
+  );
+  assert.deepEqual(legendValues, ["22.0 %", "65.0 %"]);
+  assert.equal(card.querySelector(".maera-chart-meta"), null);
+  for (const item of legendItems) {
+    assert.equal(item.tagName, "BUTTON");
+    assert.equal(item.getAttribute("type"), "button");
+  }
+
+  const xTicks = [
+    ...card.querySelectorAll('.maera-chart-x-tick[data-visible="true"]'),
+  ].map((n) => n.textContent ?? "");
+  assert.equal(xTicks.length, 3);
+  for (const tick of xTicks) assert.match(tick, /^\d{2}:\d{2}:\d{2}$/);
+  assert.deepEqual(xTicks, ["10:00:00", "10:00:01", "10:00:03"]);
+
+  const yTicks = [...card.querySelectorAll(".maera-chart-y-tick")].map(
+    (n) => n.textContent,
+  );
+  assert.deepEqual(yTicks, ["100", "80", "60", "40", "20", "0"]);
+  assert.equal(card.querySelector(".maera-chart-y-unit")?.textContent, "%");
+
+  const chartText = card.textContent ?? "";
+  assert.ok(!/min|maks/i.test(chartText), "legend tidak boleh lagi memuat teks min/maks");
+
+  const chartBody = card.querySelector<HTMLElement>(".maera-chart-body")!;
+  const tooltip = card.querySelector<HTMLElement>(".maera-chart-tooltip")!;
+  assert.equal(tooltip.dataset["visible"], "false");
+  const dBefore = lines.map((line) => line.getAttribute("d"));
+
+  const move = new window.Event("pointermove") as Event & {
+    clientX: number;
+    clientY: number;
+  };
+  move.clientX = 44 + (2 / 3) * (292 - 44);
+  move.clientY = 50;
+  chartBody.dispatchEvent(move);
+
+  assert.equal(tooltip.dataset["visible"], "true");
+  assert.equal(card.querySelector(".maera-chart-tooltip-time")?.textContent, "10:00:02");
+  const tipValues = [...card.querySelectorAll(".maera-chart-tooltip-value")].map(
+    (n) => n.textContent,
+  );
+  assert.deepEqual(tipValues, ["22.0 %", "62.5 %"]);
+  const crosshair = card.querySelector<SVGElement>(".maera-chart-crosshair")!;
+  assert.equal(crosshair.dataset["visible"], "true");
+  const hoverPoints = [...card.querySelectorAll<SVGElement>(".maera-chart-hover-point")];
+  assert.equal(hoverPoints.length, 2);
+  for (const point of hoverPoints) assert.equal(point.dataset["visible"], "true");
+  const tx = tooltip.style.getPropertyValue("--m-chart-tooltip-x");
+  const ty = tooltip.style.getPropertyValue("--m-chart-tooltip-y");
+  assert.match(tx, /^\d+px$/);
+  assert.match(ty, /^\d+px$/);
+  assert.ok(parseInt(tx, 10) >= 4 && parseInt(tx, 10) <= 176);
+  assert.ok(parseInt(ty, 10) >= 4 && parseInt(ty, 10) <= 48);
+  assert.deepEqual(
+    lines.map((line) => line.getAttribute("d")),
+    dBefore,
+    "pointermove tidak boleh memicu redraw path",
+  );
+
+  chartBody.dispatchEvent(new window.Event("pointerleave"));
+  assert.equal(tooltip.dataset["visible"], "false");
+  assert.equal(crosshair.dataset["visible"], "false");
+  for (const point of hoverPoints) assert.equal(point.dataset["visible"], "false");
+
+  handle.destroy();
+});
+
+const wait = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const autoChartYaml = `
+app:
+  title: Auto
+sources:
+  temp:
+    type: mock
+  hum:
+    type: mock
+widgets:
+  - type: chart
+    title: Auto Scale
+    series:
+      - bind: temp.value
+        label: Suhu
+      - bind: hum.value
+        label: Kelembapan
+    unit: "%"
+    points: 60
+`;
+
+test("chart merender gradasi area unik per seri dan per instance", () => {
+  const res = compile(`
+    app:
+      title: Gradients
+    sources:
+      a:
+        type: mock
+      b:
+        type: mock
+    widgets:
+      - type: chart
+        series:
+          - bind: a.value
+            label: A
+          - bind: b.value
+            label: B
+        cols: 6
+        rows: 3
+      - type: chart
+        series:
+          - bind: a.value
+            label: A2
+          - bind: b.value
+            label: B2
+        cols: 6
+        rows: 3
+  `);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  let now = new Date(2024, 0, 1, 10, 0, 0).getTime();
+  const store = createStore({ now: () => now });
+  const handle = mount(res.ast, container, { store, run: false });
+  store.set("a", { value: 10 });
+  store.set("b", { value: 80 });
+  now += 1000;
+  store.set("a", { value: 20 });
+  store.set("b", { value: 90 });
+
+  const gradients = [...container.querySelectorAll("linearGradient")];
+  assert.equal(gradients.length, 4);
+  const ids = gradients.map((g) => g.id);
+  assert.equal(new Set(ids).size, 4);
+  for (const gradient of gradients) {
+    assert.equal(gradient.querySelectorAll("stop").length, 2);
+  }
+  const areas = [...container.querySelectorAll<SVGElement>(".maera-chart-area")];
+  assert.equal(areas.length, 4);
+  for (const area of areas) {
+    const fill = area.getAttribute("fill") ?? "";
+    const match = /^url\(#(.+)\)$/.exec(fill);
+    assert.ok(match, `area harus memakai gradasi, dapat '${fill}'`);
+    assert.ok(ids.includes(match[1]!));
+    assert.match(area.getAttribute("d") ?? "", /^M/);
+  }
+
+  handle.destroy();
+});
+
+test("legend mengubah seri aktif, sumbu tetap, dan tooltip", async () => {
+  const res = compile(autoChartYaml);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const { window, container } = setupDOM();
+  let now = new Date(2024, 0, 1, 10, 0, 0).getTime();
+  const store = createStore({ now: () => now });
+  const handle = mount(res.ast, container, { store, run: false });
+  store.set("temp", { value: 20 });
+  now += 1000;
+  store.set("hum", { value: 60 });
+  now += 1000;
+  store.set("temp", { value: 22 });
+  now += 1000;
+  store.set("hum", { value: 65 });
+
+  const card = container.querySelector<HTMLElement>('[data-type="chart"]')!;
+  const legendItems = [...card.querySelectorAll<HTMLButtonElement>(".maera-chart-legend-item")];
+  assert.equal(legendItems.length, 2);
+  assert.equal(card.querySelector(".maera-chart-meta"), null);
+  for (const item of legendItems) {
+    assert.equal(item.tagName, "BUTTON");
+    assert.equal(item.getAttribute("type"), "button");
+  }
+
+  legendItems[0]!.click();
+  await wait(300);
+
+  const lines = [...card.querySelectorAll<SVGElement>(".maera-chart-line")];
+  const areas = [...card.querySelectorAll<SVGElement>(".maera-chart-area")];
+  const endpoints = [...card.querySelectorAll<SVGElement>(".maera-chart-endpoint")];
+  assert.equal(lines[0]!.dataset["active"], "false");
+  assert.equal(areas[0]!.dataset["active"], "false");
+  assert.equal(endpoints[0]!.dataset["active"], "false");
+  assert.equal(lines[1]!.dataset["active"], "true");
+  assert.equal(legendItems[0]!.dataset["active"], "false");
+  assert.equal(legendItems[0]!.getAttribute("aria-pressed"), "false");
+  assert.equal(legendItems[0]!.querySelector(".maera-chart-legend-value")?.textContent, "22.0 %");
+
+  const yTicks = [...card.querySelectorAll(".maera-chart-y-tick")].map((n) => n.textContent ?? "");
+  assert.ok(yTicks.length >= 2);
+  for (const tick of yTicks) {
+    assert.equal(Number(tick) % 5, 0, `tick '${tick}' harus kelipatan 5`);
+  }
+  assert.deepEqual(yTicks, ["70", "60", "50", "40", "30", "20"]);
+  assert.notEqual(yTicks[0], "100");
+  assert.notEqual(yTicks[yTicks.length - 1], "0");
+
+  // Semua seri boleh dimatikan; sumbu dan grid disembunyikan.
+  legendItems[1]!.click();
+  await wait(300);
+  assert.equal(lines[0]!.dataset["active"], "false");
+  assert.equal(lines[1]!.dataset["active"], "false");
+  assert.equal(areas[0]!.dataset["active"], "false");
+  assert.equal(areas[1]!.dataset["active"], "false");
+  assert.equal(endpoints[0]!.dataset["active"], "false");
+  assert.equal(endpoints[1]!.dataset["active"], "false");
+  assert.equal(legendItems[0]!.dataset["active"], "false");
+  assert.equal(legendItems[1]!.dataset["active"], "false");
+  assert.equal(legendItems[0]!.getAttribute("aria-pressed"), "false");
+  assert.equal(legendItems[1]!.getAttribute("aria-pressed"), "false");
+  const yAxis = card.querySelector<HTMLElement>(".maera-chart-yaxis")!;
+  const yUnit = card.querySelector<HTMLElement>(".maera-chart-y-unit")!;
+  assert.equal(yAxis.dataset["visible"], "false");
+  assert.equal(yUnit.dataset["visible"], "false");
+  assert.equal(card.querySelector(".maera-chart-grid-group")?.children.length, 0);
+  assert.equal(
+    card.querySelectorAll('.maera-chart-x-tick[data-visible="true"]').length,
+    0,
+  );
+  assert.equal(
+    card.querySelector<HTMLElement>(".maera-chart-tooltip")!.dataset["visible"],
+    "false",
+  );
+  assert.equal(
+    card.querySelector<SVGElement>(".maera-chart-crosshair")!.dataset["visible"],
+    "false",
+  );
+  assert.equal(
+    legendItems[0]!.querySelector(".maera-chart-legend-value")?.textContent,
+    "22.0 %",
+  );
+  assert.equal(
+    legendItems[1]!.querySelector(".maera-chart-legend-value")?.textContent,
+    "65.0 %",
+  );
+
+  // Menyalakan lagi seri merender ulang sumbu, grid, dan tick.
+  legendItems[1]!.click();
+  await wait(300);
+  assert.equal(lines[1]!.dataset["active"], "true");
+  assert.equal(legendItems[1]!.dataset["active"], "true");
+  assert.equal(yAxis.dataset["visible"], "true");
+  assert.equal(yUnit.dataset["visible"], "true");
+  assert.ok(card.querySelectorAll(".maera-chart-y-tick").length >= 2);
+  assert.ok(card.querySelectorAll(".maera-chart-grid").length >= 2);
+  assert.ok(
+    card.querySelectorAll('.maera-chart-x-tick[data-visible="true"]').length >= 1,
+  );
+
+  const chartBody = card.querySelector<HTMLElement>(".maera-chart-body")!;
+  const tooltip = card.querySelector<HTMLElement>(".maera-chart-tooltip")!;
+  const move = new window.Event("pointermove") as Event & {
+    clientX: number;
+    clientY: number;
+  };
+  move.clientX = 44 + (2 / 3) * (292 - 44);
+  move.clientY = 50;
+  chartBody.dispatchEvent(move);
+  assert.equal(tooltip.dataset["visible"], "true");
+  const rows = [...card.querySelectorAll<HTMLElement>(".maera-chart-tooltip-row")];
+  assert.equal(rows[0]!.dataset["active"], "false");
+  assert.equal(rows[1]!.dataset["active"], "true");
+  assert.equal(rows[1]!.querySelector(".maera-chart-tooltip-value")?.textContent, "62.5 %");
+  const hoverPoints = [...card.querySelectorAll<SVGElement>(".maera-chart-hover-point")];
+  assert.equal(hoverPoints[0]!.dataset["visible"], "false");
+  assert.equal(hoverPoints[1]!.dataset["visible"], "true");
+
+  // Klik legend seri yang off menyalakannya kembali.
+  legendItems[0]!.click();
+  await wait(300);
+  assert.equal(lines[0]!.dataset["active"], "true");
+  assert.equal(legendItems[0]!.dataset["active"], "true");
+  assert.equal(tooltip.dataset["visible"], "false");
+
+  handle.destroy();
+});
+
+test("chart non-persen memakai auto domain dari data dengan tick kelipatan 5", () => {
+  const res = compile(`
+    app:
+      title: Generic Scale
+    sources:
+      room:
+        type: mock
+        unit: "°C"
+    widgets:
+      - type: chart
+        title: Suhu
+        bind: room.temp
+  `);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  let now = new Date(2024, 0, 1, 10, 0, 0).getTime();
+  const store = createStore({ now: () => now });
+  const handle = mount(res.ast, container, { store, run: false });
+  store.set("room", { temp: 60, unit: "°C" });
+  now += 1000;
+  store.set("room", { temp: 65, unit: "°C" });
+
+  const card = container.querySelector<HTMLElement>('[data-type="chart"]')!;
+  const ticks = [...card.querySelectorAll(".maera-chart-y-tick")].map(
+    (n) => n.textContent ?? "",
+  );
+  assert.deepEqual(ticks, ["65", "60"]);
+  for (const tick of ticks) {
+    assert.equal(Number(tick) % 5, 0, `tick '${tick}' harus kelipatan 5`);
+  }
+
+  handle.destroy();
+});
+
+test("chart single bind tetap 1 seri dengan 1 legend item dan tanpa baris meta", () => {
+  const res = compile(`
+    app:
+      title: Single
+    sources:
+      dev:
+        type: mock
+        unit: "°C"
+    widgets:
+      - type: chart
+        bind: dev.load
+        min: 0
+        max: 100
+  `);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  let now = new Date(2024, 0, 1, 8, 0, 0).getTime();
+  const store = createStore({ now: () => now });
+  const handle = mount(res.ast, container, { store, run: false });
+  store.set("dev", { load: 10, unit: "°C" });
+  now += 1000;
+  store.set("dev", { load: 20, unit: "°C" });
+
+  const card = container.querySelector<HTMLElement>('[data-type="chart"]')!;
+  assert.equal(card.querySelectorAll(".maera-chart-line").length, 1);
+  const legend = card.querySelector<HTMLElement>(".maera-chart-legend");
+  assert.ok(legend, "chart 1 seri tetap punya legend");
+  const legendItems = card.querySelectorAll<HTMLButtonElement>(".maera-chart-legend-item");
+  assert.equal(legendItems.length, 1);
+  assert.equal(card.querySelector(".maera-chart-meta"), null);
+  assert.equal(legend.querySelector(".maera-chart-legend-label")?.textContent, "Dev");
+  assert.equal(legend.querySelector(".maera-chart-legend-value")?.textContent, "20.0 °C");
+  assert.equal(card.querySelector(".maera-chart-line")?.getAttribute("data-series"), "1");
+  assert.equal(card.querySelector(".maera-chart-y-unit")?.textContent, "°C");
+
+  legendItems[0]!.click();
+  assert.equal(legendItems[0]!.dataset["active"], "false");
+  assert.equal(legend.querySelector(".maera-chart-legend-value")?.textContent, "20.0 °C");
+
+  handle.destroy();
+});
+
+test("chart multi-seri melepas semua subscription source saat destroy", () => {
+  const res = compile(multiChartYaml);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+
+  const { container } = setupDOM();
+  let now = new Date(2024, 0, 1, 9, 0, 0).getTime();
+  const store = createStore({ now: () => now });
+  const handle = mount(res.ast, container, { store, run: false });
+  store.set("temp", { value: 10 });
+  now += 1000;
+  store.set("hum", { value: 40 });
+
+  const card = container.querySelector<HTMLElement>('[data-type="chart"]')!;
+  const line = card.querySelector<SVGElement>(".maera-chart-line")!;
+  const dBefore = line.getAttribute("d");
+  const legendBefore = card.querySelector<HTMLElement>(".maera-chart-legend-value")?.textContent;
+
+  handle.destroy();
+
+  now += 1000;
+  store.set("temp", { value: 99 });
+  now += 1000;
+  store.set("hum", { value: 99 });
+  assert.equal(line.getAttribute("d"), dBefore);
+  assert.equal(
+    card.querySelector<HTMLElement>(".maera-chart-legend-value")?.textContent,
+    legendBefore,
+  );
 });

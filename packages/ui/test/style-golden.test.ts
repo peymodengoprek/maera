@@ -130,7 +130,7 @@ function tokenDecls(rules: Map<string, string[]>, selector: string): Map<string,
 const toRecord = (rules: Map<string, string[]>, selector: string): Record<string, string> =>
   Object.fromEntries(tokenDecls(rules, selector));
 
-const baselineLight = toRecord(baselineRules, ".maera");
+const baselineLight = { ...toRecord(baselineRules, ":root"), ...toRecord(baselineRules, ".maera") };
 const baselineDark = { ...baselineLight, ...toRecord(baselineRules, '.maera[data-theme="dark"]') };
 // Resolver untuk CSS yang diuji dibangun dari blok tokennya sendiri, sehingga
 // golden test tidak bergantung pada implementasi tokens.ts.

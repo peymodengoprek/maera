@@ -30,7 +30,10 @@ const PROP_DESCRIPTIONS: Record<string, string> = {
   default_value: "Nilai cadangan saat binding belum punya data.",
   min: "Batas bawah rentang.",
   max: "Batas atas rentang.",
+  y_label: "Judul sumbu Y (ditampilkan bersama unit).",
   points: "Jumlah titik riwayat yang ditampilkan.",
+  bind: "Binding ke data source dengan format `<source>.<path>`.",
+  label: "Label seri pada legend dan tooltip.",
 };
 
 function fieldToSchema(field: FieldSpec): JsonSchema {
@@ -155,6 +158,31 @@ const STEPS_SCHEMA: JsonSchema = {
   },
 };
 
+const SERIES_SCHEMA: JsonSchema = {
+  type: "array",
+  description: "Daftar seri chart (1-2 item) untuk ditampilkan sebagai overlay.",
+  minItems: 1,
+  maxItems: 2,
+  uniqueItems: true,
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["bind"],
+    properties: {
+      bind: {
+        type: "string",
+        pattern: BINDING_PATTERN,
+        description: PROP_DESCRIPTIONS["bind"],
+      },
+      label: {
+        type: "string",
+        minLength: 1,
+        description: PROP_DESCRIPTIONS["label"],
+      },
+    },
+  },
+};
+
 function propSchema(key: string, propType: string): JsonSchema {
   const type = propType === "scalar" ? ["string", "number", "boolean"] : propType;
   const schema: JsonSchema = { type };
@@ -193,9 +221,13 @@ function buildWidgetSchema(type: WidgetType): JsonSchema {
     properties["bind"] = {
       type: "string",
       pattern: BINDING_PATTERN,
-      description: "Binding ke data source dengan format `<source>.<path>`.",
+      description: PROP_DESCRIPTIONS["bind"],
     };
-    if (spec.bind === "required") required.push("bind");
+    if (spec.bind === "required" && type !== "chart") required.push("bind");
+  }
+
+  if (type === "chart") {
+    properties["series"] = SERIES_SCHEMA;
   }
 
   for (const [key, propType] of Object.entries(spec.props)) {
@@ -205,13 +237,29 @@ function buildWidgetSchema(type: WidgetType): JsonSchema {
   properties["state"] = STATE_SCHEMA;
   properties["steps"] = STEPS_SCHEMA;
 
+  const allOf: JsonSchema[] = [{ not: { required: ["state", "steps"] } }];
+  if (type === "chart") {
+    allOf.push({
+      oneOf: [{ required: ["bind"] }, { required: ["series"] }],
+    });
+    allOf.push({
+      if: {
+        properties: { series: { type: "array", minItems: 2 } },
+        required: ["series"],
+      },
+      then: {
+        not: { anyOf: [{ required: ["state"] }, { required: ["steps"] }] },
+      },
+    });
+  }
+
   return {
     type: "object",
     description: WIDGET_DESCRIPTIONS[type],
     additionalProperties: false,
     required,
     properties,
-    allOf: [{ not: { required: ["state", "steps"] } }],
+    allOf,
   };
 }
 

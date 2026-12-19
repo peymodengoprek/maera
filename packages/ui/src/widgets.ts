@@ -1,6 +1,25 @@
-import { evaluate, type Outcome, type Store, type WidgetNode } from "@maera-js/core";
+import {
+  evaluate,
+  type Outcome,
+  type SeriesNode,
+  type Store,
+  type WidgetNode,
+} from "@maera-js/core";
 import { el, svg } from "./dom.js";
-import { EMPTY, chartPath, formatValue } from "./format.js";
+import {
+  EMPTY,
+  formatTime,
+  formatValue,
+  chartDomain,
+  niceTicks,
+  seriesPath,
+  timeDomain,
+  valueAt,
+  valueTicks,
+  xTickCount,
+  type Domain,
+  type TimePoint,
+} from "./format.js";
 
 export interface WidgetContext {
   doc: Document;
@@ -74,60 +93,546 @@ registerWidget("stat", (ctx) => {
   });
 });
 
+/** Penomoran unik per instance chart agar id gradasi tidak bentrok antar chart. */
+let chartSequence = 0;
+
 registerWidget("chart", (ctx) => {
   const { doc, body, node, store } = ctx;
-  const b = node.bind;
-  if (!b) return;
+  const seriesNodes: SeriesNode[] =
+    node.series && node.series.length > 0
+      ? node.series.slice(0, 2)
+      : node.bind
+        ? [{ bind: node.bind }]
+        : [];
+  if (seriesNodes.length === 0) return;
 
+  const chartId = ++chartSequence;
   const rawPoints = node.props["points"];
-  const requestedPoints = typeof rawPoints === "number" && Number.isFinite(rawPoints) ? Math.trunc(rawPoints) : 60;
+  const requestedPoints =
+    typeof rawPoints === "number" && Number.isFinite(rawPoints)
+      ? Math.trunc(rawPoints)
+      : 60;
   const capacity = Math.max(2, Math.min(1000, requestedPoints));
-  const min = typeof node.props["min"] === "number" ? node.props["min"] : undefined;
-  const max = typeof node.props["max"] === "number" ? node.props["max"] : undefined;
+  const minProp =
+    typeof node.props["min"] === "number" ? node.props["min"] : undefined;
+  const maxProp =
+    typeof node.props["max"] === "number" ? node.props["max"] : undefined;
+  const decimals =
+    typeof node.props["decimals"] === "number" ? node.props["decimals"] : 1;
+  const fmt = (v: unknown): string => formatValue(v, decimals);
   const W = 300;
   const H = 100;
-
-  const root = svg(doc, "svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "maera-chart-svg", role: "img" });
-  for (const y of [25, 50, 75]) root.append(svg(doc, "line", { x1: 0, x2: W, y1: y, y2: y, class: "maera-chart-grid" }));
-  const area = svg(doc, "path", { class: "maera-chart-area" });
-  const line = svg(doc, "path", { class: "maera-chart-line" });
-  const point = svg(doc, "circle", { cx: W / 2, cy: H / 2, r: 3, class: "maera-chart-point" });
-  point.dataset["visible"] = "false";
-  root.append(area, line, point);
-
-  const meta = el(doc, "div", "maera-chart-meta");
-  const now = el(doc, "span", "maera-chart-now");
-  const range = el(doc, "span", "maera-chart-range");
-  meta.append(now, range);
-  const chartBody = el(doc, "div", "maera-chart-body");
-  chartBody.append(root);
-  body.append(chartBody, meta);
-
-  const redraw = () => {
-    const values = store
-      .historyOf(b, capacity)
-      .map((e) => e.v)
-      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-    const g = chartPath(values, capacity, { min, max, width: W, height: H, pad: 4 });
-    line.setAttribute("d", g?.line ?? "");
-    area.setAttribute("d", g?.area ?? "");
-    point.dataset["visible"] = values.length === 1 ? "true" : "false";
-
-    let lo = values[0];
-    let hi = values[0];
-    for (let i = 1; i < values.length; i += 1) {
-      const value = values[i]!;
-      if (value < lo!) lo = value;
-      if (value > hi!) hi = value;
+  const MARGIN = { left: 44, right: 8, top: 8, bottom: 18 };
+  const currentUnit = (): string => {
+    const own = node.props["unit"];
+    if (typeof own === "string") return own;
+    const first = seriesNodes[0]?.bind ?? node.bind;
+    const fromSource = first ? store.get(first.s)?.["unit"] : undefined;
+    return typeof fromSource === "string" ? fromSource : "";
+  };
+  const unitLabel = (): string => {
+    const unit = currentUnit();
+    const own = node.props["y_label"];
+    const title = typeof own === "string" ? own.trim() : "";
+    if (title === "") return unit;
+    return unit ? `${title} (${unit})` : title;
+  };
+  const isSingleSeries = seriesNodes.length === 1;
+  const humanize = (name: string): string =>
+    name
+      .split(/[_-]+/)
+      .filter((part) => part.length > 0)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ");
+  const labelOf = (s: SeriesNode): string => {
+    if (s.label !== undefined) return s.label;
+    if (isSingleSeries) {
+      const own = node.props["y_label"];
+      const title = typeof own === "string" ? own.trim() : "";
+      if (title !== "") return title;
+      return humanize(s.bind.s);
     }
-
-    const last = values[values.length - 1];
-    now.textContent = last === undefined ? EMPTY : `${formatValue(last)} ${unitOf(ctx)}`.trim();
-    range.textContent = values.length ? `min ${formatValue(lo)} · maks ${formatValue(hi)}` : "";
-    root.setAttribute("aria-label", `${node.title ?? "Grafik"}: ${now.textContent}`);
+    return `${s.bind.s}.${s.bind.p.join(".")}`;
   };
 
-  redraw();
-  // Chart perlu semua emisi (riwayat bertambah walau nilainya sama), jadi pakai sub, bukan subBinding.
-  return store.sub(b.s, redraw);
+  const chartBody = el(doc, "div", "maera-chart-body");
+  const root = svg(doc, "svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    preserveAspectRatio: "none",
+    class: "maera-chart-svg",
+    role: "img",
+  });
+  const defs = svg(doc, "defs");
+  const gridGroup = svg(doc, "g", { class: "maera-chart-grid-group" });
+  const crosshair = svg(doc, "line", {
+    x1: 0,
+    x2: 0,
+    y1: MARGIN.top,
+    y2: H - MARGIN.bottom,
+    class: "maera-chart-crosshair",
+  });
+  crosshair.dataset["visible"] = "false";
+  root.append(defs, gridGroup, crosshair);
+
+  const yAxis = el(doc, "div", "maera-chart-yaxis");
+  const yUnit = el(doc, "span", "maera-chart-y-unit", unitLabel());
+
+  const xAxis = el(doc, "div", "maera-chart-xaxis");
+  const xTicks = Array.from({ length: 5 }, () =>
+    el(doc, "span", "maera-chart-x-tick"),
+  );
+  xAxis.append(...xTicks);
+
+  const legend = el(doc, "div", "maera-chart-legend");
+
+  interface SeriesView {
+    node: SeriesNode;
+    label: string;
+    index: number;
+    area: SVGPathElement;
+    line: SVGPathElement;
+    point: SVGCircleElement;
+    endpoint: SVGCircleElement;
+    hoverPoint: SVGCircleElement;
+    legendItem: HTMLButtonElement;
+    legendLabel: HTMLElement;
+    legendValue: HTMLElement;
+    tipRow: HTMLElement;
+    tipValue: HTMLElement;
+  }
+
+  const views: SeriesView[] = seriesNodes.map((series, index) => {
+    const gradientId = `maera-chart-grad-${chartId}-${index + 1}`;
+    const gradient = svg(doc, "linearGradient", {
+      id: gradientId,
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: 1,
+      class: `maera-chart-grad maera-chart-grad-${index + 1}`,
+    });
+    gradient.append(
+      svg(doc, "stop", { offset: "0%", class: "maera-chart-grad-stop" }),
+      svg(doc, "stop", { offset: "100%", class: "maera-chart-grad-stop-end" }),
+    );
+    defs.append(gradient);
+
+    const area = svg(doc, "path", { class: "maera-chart-area" });
+    area.setAttribute("fill", `url(#${gradientId})`);
+    const line = svg(doc, "path", { class: "maera-chart-line" });
+    const point = svg(doc, "circle", {
+      cx: 0,
+      cy: 0,
+      r: 3,
+      class: "maera-chart-point",
+    });
+    area.dataset["series"] = String(index + 1);
+    line.dataset["series"] = String(index + 1);
+    point.dataset["series"] = String(index + 1);
+    point.dataset["visible"] = "false";
+    const endpoint = svg(doc, "circle", { cx: 0, cy: 0, r: 2.5, class: "maera-chart-endpoint" });
+    endpoint.dataset["series"] = String(index + 1);
+    endpoint.dataset["visible"] = "false";
+    const hoverPoint = svg(doc, "circle", { cx: 0, cy: 0, r: 3.5, class: "maera-chart-hover-point" });
+    hoverPoint.dataset["series"] = String(index + 1);
+    hoverPoint.dataset["visible"] = "false";
+    root.append(area, line, point, endpoint, hoverPoint);
+
+    const legendLabel = el(doc, "span", "maera-chart-legend-label", labelOf(series));
+    const legendValue = el(doc, "span", "maera-chart-legend-value");
+    const legendItem = el(doc, "button", "maera-chart-legend-item");
+    legendItem.type = "button";
+    legendItem.dataset["series"] = String(index + 1);
+    legendItem.dataset["active"] = "true";
+    legendItem.setAttribute("aria-pressed", "true");
+    legendItem.append(
+      el(doc, "span", "maera-chart-legend-dot"),
+      legendLabel,
+      legendValue,
+    );
+    legend.append(legendItem);
+
+    const tipRow = el(doc, "div", "maera-chart-tooltip-row");
+    tipRow.dataset["series"] = String(index + 1);
+    tipRow.dataset["active"] = "true";
+    const tipDot = el(doc, "span", "maera-chart-tooltip-dot");
+    const tipLabel = el(doc, "span", "maera-chart-tooltip-label", labelOf(series));
+    const tipValue = el(doc, "span", "maera-chart-tooltip-value");
+    tipRow.append(tipDot, tipLabel, tipValue);
+
+    return {
+      node: series,
+      label: labelOf(series),
+      index,
+      area,
+      line,
+      point,
+      endpoint,
+      hoverPoint,
+      legendItem,
+      legendLabel,
+      legendValue,
+      tipRow,
+      tipValue,
+    };
+  });
+
+  chartBody.append(root, yAxis, xAxis, yUnit);
+
+  const controls = el(doc, "div", "maera-chart-controls");
+  controls.append(legend);
+
+  const tooltip = el(doc, "div", "maera-chart-tooltip");
+  tooltip.dataset["visible"] = "false";
+  const tipTime = el(doc, "div", "maera-chart-tooltip-time");
+  tooltip.append(tipTime, ...views.map((v) => v.tipRow));
+  chartBody.append(tooltip);
+
+  body.append(chartBody, controls);
+
+  const seriesData: TimePoint[][] = views.map(() => []);
+  const active: boolean[] = views.map(() => true);
+  let timeDomainState: Domain = { lo: 0, hi: 0 };
+  let valueDomainState: Domain = { lo: 0, hi: 1 };
+  let targetTicks: number[] = [];
+
+  const hasActiveData = (): boolean =>
+    seriesData.some((points, i) => active[i] && points.length > 0);
+
+  const valueDomainOf = (): Domain =>
+    chartDomain(seriesData.flat(), { min: minProp, max: maxProp });
+
+  const computeTargets = (): { domain: Domain; ticks: number[] } => {
+    timeDomainState = timeDomain(seriesData.flat());
+    const d = valueDomainOf();
+    const nice = niceTicks(d.lo, d.hi, 6, { multipleOf: 5 });
+    return { domain: { lo: nice.lo, hi: nice.hi }, ticks: nice.ticks };
+  };
+
+  const project = (p: TimePoint): { x: number; y: number } => {
+    const td = timeDomainState;
+    const vd = valueDomainState;
+    const plotLeft = MARGIN.left;
+    const plotRight = W - MARGIN.right;
+    const plotTop = MARGIN.top;
+    const plotBottom = H - MARGIN.bottom;
+    const tSpan = td.hi - td.lo;
+    const tx = tSpan > 0 ? (p.t - td.lo) / tSpan : 1;
+    const x = plotLeft + Math.min(1, Math.max(0, tx)) * (plotRight - plotLeft);
+    const vSpan = vd.hi - vd.lo;
+    const ty = vSpan > 0 ? (p.v - vd.lo) / vSpan : 0;
+    const y = plotTop + (1 - Math.min(1, Math.max(0, ty))) * (plotBottom - plotTop);
+    return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+  };
+
+  const extendTo = (points: TimePoint[], hi: number): TimePoint[] => {
+    const last = points[points.length - 1];
+    if (!last || !(last.t < hi)) return points;
+    return [...points, { t: hi, v: last.v }];
+  };
+
+  const hideTooltip = (): void => {
+    tooltip.dataset["visible"] = "false";
+    crosshair.dataset["visible"] = "false";
+    views.forEach((view) => {
+      view.hoverPoint.dataset["visible"] = "false";
+    });
+  };
+
+  const render = (updateLabels: boolean): void => {
+    const vd = valueDomainState;
+    const ticks = targetTicks;
+    const anyActive = active.some(Boolean);
+
+    if (!anyActive) {
+      gridGroup.replaceChildren();
+      yAxis.replaceChildren();
+      yAxis.dataset["visible"] = "false";
+      yUnit.dataset["visible"] = "false";
+      xTicks.forEach((tick) => {
+        tick.textContent = "";
+        tick.dataset["visible"] = "false";
+      });
+      hideTooltip();
+    } else {
+      yAxis.dataset["visible"] = "true";
+      yUnit.dataset["visible"] = "true";
+      gridGroup.replaceChildren(
+        ...ticks.map((t) => {
+          const y = project({ t: timeDomainState.lo, v: t }).y;
+          return svg(doc, "line", {
+            x1: MARGIN.left,
+            x2: W - MARGIN.right,
+            y1: y,
+            y2: y,
+            class: "maera-chart-grid",
+          });
+        }),
+      );
+
+      yUnit.textContent = unitLabel();
+
+      if (updateLabels) {
+        yAxis.replaceChildren(
+          ...[...ticks].reverse().map((t) =>
+            el(doc, "span", "maera-chart-y-tick", formatValue(t)),
+          ),
+        );
+
+        if (hasActiveData()) {
+          const td = timeDomainState;
+          const span = td.hi - td.lo;
+          const plotWidthPx =
+            (chartBody.clientWidth || W) * ((W - MARGIN.left - MARGIN.right) / W);
+          const count = xTickCount(span, plotWidthPx, xTicks.length);
+          xTicks.forEach((tick, i) => {
+            if (i >= count) {
+              tick.textContent = "";
+              tick.dataset["visible"] = "false";
+              return;
+            }
+            const t = count === 1 ? td.lo : td.lo + (span * i) / (count - 1);
+            tick.dataset["visible"] = "true";
+            tick.textContent = formatTime(t);
+            tick.title = new Date(t).toLocaleString();
+          });
+        } else {
+          xTicks.forEach((tick) => {
+            tick.textContent = "";
+            tick.dataset["visible"] = "false";
+          });
+        }
+      }
+    }
+
+    const values: string[] = [];
+    views.forEach((view, i) => {
+      const points = extendTo(seriesData[i]!, timeDomainState.hi);
+      const g = seriesPath(points, timeDomainState, {
+        width: W,
+        height: H,
+        left: MARGIN.left,
+        right: MARGIN.right,
+        top: MARGIN.top,
+        bottom: MARGIN.bottom,
+        min: vd.lo,
+        max: vd.hi,
+      });
+      view.line.setAttribute("d", g?.line ?? "");
+      view.area.setAttribute("d", g?.area ?? "");
+      const single = points.length === 1;
+      view.point.dataset["visible"] = single ? "true" : "false";
+      if (single) {
+        const pos = project(points[0]!);
+        view.point.setAttribute("cx", String(pos.x));
+        view.point.setAttribute("cy", String(pos.y));
+      }
+
+      const lastPoint = points[points.length - 1];
+      if (lastPoint) {
+        const pos = project(lastPoint);
+        view.endpoint.dataset["visible"] = "true";
+        view.endpoint.setAttribute("cx", String(pos.x));
+        view.endpoint.setAttribute("cy", String(pos.y));
+      } else {
+        view.endpoint.dataset["visible"] = "false";
+      }
+
+      const latest = lastPoint?.v;
+      const unit = currentUnit();
+      const text =
+        latest === undefined
+          ? EMPTY
+          : `${fmt(latest)}${unit ? ` ${unit}` : ""}`;
+      view.legendValue.textContent = text;
+      if (active[i]) values.push(`${view.label} ${text}`);
+    });
+
+    root.setAttribute(
+      "aria-label",
+      `${node.title ?? "Grafik"}: ${values.join(" · ")}`,
+    );
+  };
+
+  const win = doc.defaultView;
+  const requestFrame = (cb: FrameRequestCallback): number => {
+    if (win?.requestAnimationFrame) return win.requestAnimationFrame(cb);
+    return Number(setTimeout(() => cb(Date.now()), 16));
+  };
+  const cancelFrame = (id: number): void => {
+    if (win?.cancelAnimationFrame) win.cancelAnimationFrame(id);
+    else clearTimeout(id);
+  };
+  const reducedMotion =
+    win?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const TWEEN_MS = 220;
+  let tweenFrame: number | null = null;
+  let tweenStart = 0;
+  let tweenFrom: Domain = { lo: 0, hi: 1 };
+  let tweenTo: Domain = { lo: 0, hi: 1 };
+
+  const cancelTween = (): void => {
+    if (tweenFrame !== null) {
+      cancelFrame(tweenFrame);
+      tweenFrame = null;
+    }
+  };
+
+  const animateTo = (domain: Domain, ticks: number[]): void => {
+    cancelTween();
+    targetTicks = ticks;
+    const from = { ...valueDomainState };
+    if (reducedMotion || (from.lo === domain.lo && from.hi === domain.hi)) {
+      valueDomainState = { ...domain };
+      render(true);
+      return;
+    }
+    tweenFrom = from;
+    tweenTo = { ...domain };
+    tweenStart = Date.now();
+    const frame = (): void => {
+      const p = Math.min(1, (Date.now() - tweenStart) / TWEEN_MS);
+      const eased = 1 - (1 - p) ** 3;
+      valueDomainState = {
+        lo: tweenFrom.lo + (tweenTo.lo - tweenFrom.lo) * eased,
+        hi: tweenFrom.hi + (tweenTo.hi - tweenFrom.hi) * eased,
+      };
+      render(false);
+      if (p < 1) {
+        tweenFrame = requestFrame(frame);
+      } else {
+        tweenFrame = null;
+        valueDomainState = { ...tweenTo };
+        render(true);
+      }
+    };
+    tweenFrame = requestFrame(frame);
+  };
+
+  const syncActive = (): void => {
+    views.forEach((view, i) => {
+      const flag = String(active[i]);
+      view.line.dataset["active"] = flag;
+      view.area.dataset["active"] = flag;
+      view.point.dataset["active"] = flag;
+      view.endpoint.dataset["active"] = flag;
+      view.hoverPoint.dataset["active"] = flag;
+      view.tipRow.dataset["active"] = flag;
+      view.legendItem.dataset["active"] = flag;
+      view.legendItem.setAttribute("aria-pressed", flag);
+    });
+  };
+
+  const toggleSeries = (index: number): void => {
+    active[index] = !active[index];
+    syncActive();
+    hideTooltip();
+    const target = computeTargets();
+    animateTo(target.domain, target.ticks);
+  };
+
+  const clickHandlers: Array<[HTMLElement, () => void]> = [];
+  views.forEach((view, i) => {
+    const handler = () => toggleSeries(i);
+    view.legendItem.addEventListener("click", handler);
+    clickHandlers.push([view.legendItem, handler]);
+  });
+
+  const refresh = (): void => {
+    cancelTween();
+    views.forEach((view, i) => {
+      const raw = store.historyOf(view.node.bind, capacity);
+      const points: TimePoint[] = [];
+      for (const e of raw) {
+        if (typeof e.v === "number" && Number.isFinite(e.v) && Number.isFinite(e.t)) {
+          points.push({ t: e.t, v: e.v });
+        }
+      }
+      seriesData[i] = points;
+    });
+
+    const target = computeTargets();
+    targetTicks = target.ticks;
+    valueDomainState = target.domain;
+    render(true);
+  };
+
+  const pointerMove = (event: Event) => {
+    const ev = event as PointerEvent;
+    const rect = chartBody.getBoundingClientRect();
+    const width = rect.width || chartBody.clientWidth || W;
+    const height = rect.height || chartBody.clientHeight || H;
+    const plotLeftPx = width * (MARGIN.left / W);
+    const plotRightPx = width * ((W - MARGIN.right) / W);
+    const x = ev.clientX - rect.left;
+    const frac =
+      plotRightPx > plotLeftPx
+        ? Math.min(1, Math.max(0, (x - plotLeftPx) / (plotRightPx - plotLeftPx)))
+        : 0;
+    const td = timeDomainState;
+    const hoverT = td.lo + frac * (td.hi - td.lo);
+
+    if (!hasActiveData()) {
+      hideTooltip();
+      return;
+    }
+
+    const cross = project({ t: hoverT, v: valueDomainState.lo });
+    crosshair.dataset["visible"] = "true";
+    crosshair.setAttribute("x1", String(cross.x));
+    crosshair.setAttribute("x2", String(cross.x));
+
+    tipTime.textContent = formatTime(hoverT);
+    const unit = currentUnit();
+    views.forEach((view, i) => {
+      if (!active[i]) {
+        view.hoverPoint.dataset["visible"] = "false";
+        return;
+      }
+      const v = valueAt(seriesData[i]!, hoverT);
+      if (v === null) {
+        view.tipValue.textContent = EMPTY;
+        view.hoverPoint.dataset["visible"] = "false";
+      } else {
+        view.tipValue.textContent = `${fmt(v)}${unit ? ` ${unit}` : ""}`;
+        const pos = { x: cross.x, y: project({ t: hoverT, v }).y };
+        view.hoverPoint.dataset["visible"] = "true";
+        view.hoverPoint.setAttribute("cx", String(pos.x));
+        view.hoverPoint.setAttribute("cy", String(pos.y));
+      }
+    });
+
+    tooltip.dataset["visible"] = "true";
+    const tipWidth = tooltip.offsetWidth || 120;
+    const tipHeight = tooltip.offsetHeight || 48;
+    const maxX = Math.max(4, width - tipWidth - 4);
+    const maxY = Math.max(4, height - tipHeight - 4);
+    const left = Math.min(maxX, Math.max(4, x + 10));
+    const top = Math.min(maxY, Math.max(4, (ev.clientY - rect.top) - tipHeight - 8));
+    tooltip.style.setProperty("--m-chart-tooltip-x", `${Math.round(left)}px`);
+    tooltip.style.setProperty("--m-chart-tooltip-y", `${Math.round(top)}px`);
+  };
+  chartBody.addEventListener("pointermove", pointerMove);
+  chartBody.addEventListener("pointerleave", hideTooltip);
+
+  refresh();
+  const unsubs: Array<() => void> = [];
+  const seenSources = new Set<string>();
+  for (const view of views) {
+    const source = view.node.bind.s;
+    if (seenSources.has(source)) continue;
+    seenSources.add(source);
+    // Chart perlu semua emisi (riwayat bertambah walau nilainya sama), jadi pakai sub, bukan subBinding.
+    unsubs.push(store.sub(source, refresh));
+  }
+
+  return () => {
+    cancelTween();
+    for (const unsub of unsubs) unsub();
+    for (const [element, handler] of clickHandlers) {
+      element.removeEventListener("click", handler);
+    }
+    chartBody.removeEventListener("pointermove", pointerMove);
+    chartBody.removeEventListener("pointerleave", hideTooltip);
+  };
 });

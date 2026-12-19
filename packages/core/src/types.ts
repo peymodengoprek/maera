@@ -99,11 +99,17 @@ export type Conditional =
       equal?: Outcome;
     };
 
+export interface SeriesNode {
+  bind: Binding;
+  label?: string;
+}
+
 export interface WidgetNode {
   id: string;
   type: WidgetType;
   title?: string;
   bind?: Binding;
+  series?: SeriesNode[];
   cols: number;
   rows: number;
   props: Record<string, unknown>;

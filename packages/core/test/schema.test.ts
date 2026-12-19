@@ -89,13 +89,13 @@ test("generateSchema() valid sebagai JSON Schema dan sinkron dengan konstanta co
     assert.equal(cols["type"], "integer");
     assert.equal(cols["minimum"], 1);
     assert.equal(cols["maximum"], 12);
-    const expectedCols = type === "stat" ? 2 : 3;
+    const expectedCols = type === "stat" ? 2 : 6;
     assert.equal(cols["default"], expectedCols, `default cols untuk ${String(type)}`);
     const rows = wProps["rows"] as Obj;
     assert.equal(rows["type"], "integer");
     assert.equal(rows["minimum"], 1);
     assert.equal(rows["maximum"], 6);
-    const expectedRows = type === "chart" ? 2 : 1;
+    const expectedRows = type === "chart" ? 3 : 1;
     assert.equal(rows["default"], expectedRows, `default rows untuk ${String(type)}`);
   }
 });
@@ -241,6 +241,66 @@ widgets:
         text: ""
 `;
   assert.deepEqual(parity(steps), { compiled: false, schema: false });
+});
+
+test("schema series dan aturan kondisi chart 2 seri", () => {
+  const schema = generateSchema();
+  const chart = widgetSchemas(schema).find((w) => constOf(w) === "chart")!;
+  const props = chart["properties"] as Obj;
+  const series = props["series"] as Obj;
+  assert.equal(series["type"], "array");
+  assert.equal(series["minItems"], 1);
+  assert.equal(series["maxItems"], 2);
+  assert.equal(series["uniqueItems"], true);
+  const items = series["items"] as Obj;
+  assert.equal(items["type"], "object");
+  assert.equal(items["additionalProperties"], false);
+  assert.deepEqual(items["required"], ["bind"]);
+  const itemProps = items["properties"] as Obj;
+  assert.equal((itemProps["bind"] as Obj)["pattern"], "^[A-Za-z_][\\w-]*(\\.[A-Za-z_][\\w-]*)+$");
+  assert.equal((itemProps["label"] as Obj)["minLength"], 1);
+  assert.equal("series" in (widgetSchemas(schema).find((w) => constOf(w) === "stat")!["properties"] as Obj), false);
+
+  const baseYaml = (seriesBlock: string, cond: string) => `app:
+  title: T
+sources:
+  temp:
+    type: mock
+  hum:
+    type: mock
+widgets:
+  - type: chart
+    series:
+${seriesBlock}${cond}`;
+
+  assert.deepEqual(
+    parity(baseYaml("      - bind: temp.value\n", "")),
+    { compiled: true, schema: true },
+  );
+  assert.deepEqual(
+    parity(
+      baseYaml(
+        "      - bind: temp.value\n      - bind: hum.value\n",
+        "    state:\n      threshold: 30\n      above: Panas\n",
+      ),
+    ),
+    { compiled: false, schema: false },
+  );
+  assert.deepEqual(
+    parity(
+      baseYaml(
+        "      - bind: temp.value\n      - bind: hum.value\n      - bind: temp.other\n",
+        "",
+      ),
+    ),
+    { compiled: false, schema: false },
+  );
+  assert.deepEqual(
+    parity(
+      baseYaml("      - bind: temp.value\n", "    state:\n      threshold: 30\n      above: Panas\n"),
+    ),
+    { compiled: true, schema: true },
+  );
 });
 
 test("contoh dashboard di README.md dan docs/syntax.md valid (compile + JSON Schema)", () => {

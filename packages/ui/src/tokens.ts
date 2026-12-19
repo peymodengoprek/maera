@@ -23,6 +23,11 @@ export const LIGHT_TOKENS = {
   "--m-info": "#2563eb",
   "--m-warning": "#b45309",
   "--m-danger": "#dc2626",
+  "--m-chart-series-1": "#0f9d8a",
+  "--m-chart-series-2": "#d97706",
+  "--m-chart-axis-text": "#52616e",
+  "--m-chart-tooltip-bg": "#ffffff",
+  "--m-chart-tooltip-text": "#14202b",
   "--m-radius": "14px",
   "--m-row-height": "110px",
   "--m-font": 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',
@@ -57,6 +62,11 @@ export const DARK_TOKENS = {
   "--m-info": "#60a5fa",
   "--m-warning": "#fbbf24",
   "--m-danger": "#f87171",
+  "--m-chart-series-1": "#3ddbc0",
+  "--m-chart-series-2": "#fbbf24",
+  "--m-chart-axis-text": "#b8c8d6",
+  "--m-chart-tooltip-bg": "#16212b",
+  "--m-chart-tooltip-text": "#e7eef4",
 } as const;
 
 /** Warna latar halaman di luar dashboard (html/body), per tema. */

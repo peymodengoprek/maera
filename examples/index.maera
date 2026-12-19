@@ -24,7 +24,7 @@ widgets:
     min: 15
     max: 40
     cols: 8
-    rows: 2
+    rows: 3
     steps:
       - at: 33
         text: Terlalu panas
@@ -52,3 +52,17 @@ widgets:
         text: Lembap
         status: info
       below: Normal
+
+  - type: chart
+    title: Suhu & Kelembapan
+    series:
+      - bind: temperature.value
+        label: Suhu
+      - bind: humidity.value
+        label: Kelembapan
+    min: 0
+    max: 100
+    unit: "%"
+    points: 60
+    cols: 12
+    rows: 3

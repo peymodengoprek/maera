@@ -7,6 +7,10 @@ proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Unreleased]
 
+### Added
+- Widget `chart` mendukung 1–2 seri lewat blok `series` (label opsional), sumbu waktu X dan sumbu nilai Y berlabel, legend/nilai interaktif untuk menyembunyikan seri, tooltip hover, dan area gradasi per seri.
+- Properti `y_label` dan `decimals` pada widget `chart`.
+
 ### Removed
 - Widget `gauge`, `status`, `text`, `switch`, dan `slider` dihapus dari `@maera-js/core` dan `@maera-js/ui`. Hanya `stat` dan `chart` yang tersisa; file `.maera` lama yang memakai tipe tersebut akan dilaporkan sebagai `UNKNOWN_WIDGET`.
 - Helper `ratio` dan `toBool` dihapus dari ekspor publik `@maera-js/ui`.
@@ -14,6 +18,8 @@ proyek ini memakai [Semantic Versioning](https://semver.org/lang/id/).
 ### Changed
 - Kondisi `state:`/`steps:` kini hanya berlaku pada `stat` dan `chart`.
 - Jalur tulis `Store` (`store.write`, `write_url`, `write_topic`) tetap tersedia di `@maera-js/core`, tetapi tidak lagi punya widget kontrol bawaan di `@maera-js/ui`.
+- Default `chart` menjadi `cols: 6`, `rows: 3`; ukuran di bawah minimum diberi warning dan di-clamp ke 6×3.
+- Domain sumbu Y chart mengikuti `min`/`max` widget bila keduanya diisi, selain itu rentang seluruh data; tick dibulatkan ke kelipatan 5 dan jumlah tick X menyesuaikan lebar plot.
 
 ## [0.6.0] - 2026-12-12
 

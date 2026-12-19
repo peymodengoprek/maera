@@ -48,6 +48,7 @@ export type {
   MqttSource,
   Outcome,
   RestSource,
+  SeriesNode,
   Severity,
   SourceData,
   SourceNode,
